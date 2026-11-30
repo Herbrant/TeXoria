@@ -3,6 +3,34 @@
 Notable changes to TeXoria, newest first. Each release's section is also its GitHub release notes
 (`scripts/release-notes.sh`), so every release must have one before it is tagged.
 
+## [0.9.0] - 2026-11-30
+
+### Added
+
+- **Choose the agent's model and effort**: the menus under the Agent panel's message box choose
+  the agent's mode, its model, how hard it thinks and the model's other settings (such as Claude
+  Code's *Fast mode*), when the agent offers them (Claude Code and Codex do). The agent starts as
+  soon as the panel is shown, so they are there before the first message, and TeXoria remembers
+  the model and its settings for each agent in its next chats (never the mode).
+  ([d9972e1](https://github.com/Herbrant/TeXoria/commit/d9972e1), [9bcf34f](https://github.com/Herbrant/TeXoria/commit/9bcf34f), [5168aef](https://github.com/Herbrant/TeXoria/commit/5168aef))
+- **Copy and edit your messages to the agent**: hover over one of them to copy it, or to go back
+  to it. Going back puts the project's files as they were before that message, removes it and
+  what followed from the chat, and gives its text back to the message box; the agent continues in
+  a new session that is told what was said before. ([d9972e1](https://github.com/Herbrant/TeXoria/commit/d9972e1), [9bcf34f](https://github.com/Herbrant/TeXoria/commit/9bcf34f))
+
+### Changed
+
+- On Linux and Windows the Overleaf token's entry in the system keychain is named after TeXoria
+  ("TeXoria Overleaf token (<server>)") instead of Zed; a token saved by an earlier version is
+  moved there the first time it is read. ([9f66a02](https://github.com/Herbrant/TeXoria/commit/9f66a02))
+
+### Fixed
+
+- A long folder in the welcome screen's recent projects no longer runs out of its row: it ends
+  with "…". ([b38a018](https://github.com/Herbrant/TeXoria/commit/b38a018))
+
+**Full changelog**: [v0.8.0...v0.9.0](https://github.com/Herbrant/TeXoria/compare/v0.8.0...v0.9.0)
+
 ## [0.8.0] - 2026-11-26
 
 ### Added
