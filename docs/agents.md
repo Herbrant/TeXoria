@@ -50,6 +50,17 @@ permission (to run a command, say), it asks in the chat with the choices it offe
 Agents work in a mode of their own (Claude Code: *Manual*, *Accept edits*, *Plan*, …): the
 menu next to the agent's name changes it, when the agent has modes. **New chat** starts over.
 
+The agent starts as soon as the panel is shown, so that its options are there before your first
+message: the menus under the message box choose the model and how hard it thinks (*Effort*,
+*Reasoning Effort*, …), when the agent offers them (Claude Code and Codex do). TeXoria remembers
+your choice for each agent and makes it again in its next chats; the mode is never chosen again
+on its own.
+
+Hover over one of your messages to copy it, or to edit it (✎): going back to a message puts the
+project's files back as they were before you sent it, removes it and what followed from the
+chat, and gives its text back to the message box. Agents cannot forget part of a conversation,
+so the agent continues in a new session, which is told what was said before that message.
+
 ## Quick edits
 
 Select a passage, right-click and pick **Agent**:
@@ -79,7 +90,8 @@ stop the agent. When it is done, the panel shows how many files changed:
 - **Undo** puts every file back as it was before the agent's turn, new files included.
 - **Keep** accepts them.
 
-The next message keeps the changes of the previous turn. Undo only covers the project folder
+The next message keeps the changes of the previous turn (going back to an earlier message
+puts back those of all the turns since). Undo only covers the project folder
 (not `.git` or `.texoria`), and files larger than 8 MB cannot be put back. If the agent changes
 Git's configuration or hooks, which can run programs, the chat says so: check them before using
 Git in the project.

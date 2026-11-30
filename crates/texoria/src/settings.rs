@@ -1,5 +1,6 @@
 //! User settings, persisted as TOML in the OS configuration directory.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -68,6 +69,9 @@ pub struct Settings {
     pub custom_agents: Vec<CustomAgent>,
     /// Project directories coding agents may work in.
     pub agent_projects: Vec<PathBuf>,
+    /// The options last chosen for each agent (by id), which its new sessions start with:
+    /// option id → value id (the model, the reasoning effort…, never the mode).
+    pub agent_choices: BTreeMap<String, BTreeMap<String, String>>,
     /// Look for a new release at startup, at most once a day.
     pub check_updates: bool,
     /// When a check last found no new release (Unix seconds).
@@ -196,6 +200,7 @@ impl Default for Settings {
             agent: None,
             custom_agents: Vec::new(),
             agent_projects: Vec::new(),
+            agent_choices: BTreeMap::new(),
             check_updates: true,
             last_update_check: None,
             preview_window: None,

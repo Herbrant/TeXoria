@@ -26,9 +26,9 @@ impl AgentPanel {
     pub(crate) fn transcript(&self, cx: &App) -> Vec<String> {
         (self.entries.iter())
             .map(|e| match e {
-                Entry::User { text, caption } => match caption {
-                    Some(c) => format!("user: {text} ({c})"),
-                    None => format!("user: {text}"),
+                Entry::User { prompt, .. } => match &prompt.caption {
+                    Some(c) => format!("user: {} ({c})", prompt.display),
+                    None => format!("user: {}", prompt.display),
                 },
                 Entry::Agent(state) => {
                     format!("agent: {}", state.read(cx).rendered_text().source())
@@ -113,7 +113,7 @@ impl Chat {
     }
 
     fn send(&self, cx: &mut TestAppContext, text: &str) {
-        let prompt = Prompt::new(text.to_string(), text.to_string());
+        let prompt = Prompt::typed(text.to_string());
         self.panel.update(cx, |a, cx| a.send(prompt, cx));
     }
 
@@ -140,7 +140,7 @@ impl Chat {
     #[track_caller]
     fn wait_turn(&self, cx: &mut TestAppContext) {
         self.wait(cx, "the end of the turn", |a, _| {
-            a.agents.is_some() && !a.running && !matches!(a.conn, Conn::Starting)
+            a.agents.is_some() && !a.running && !a.warming && !matches!(a.conn, Conn::Starting)
         });
     }
 
@@ -520,8 +520,10 @@ fn an_agent_that_crashes_mid_turn_is_reported(cx: &mut TestAppContext) {
         "{transcript:#?}"
     );
     chat.draw(cx);
-    // A new chat starts it again.
+    // A new chat starts it again (the panel is shown: right away).
     chat.update(cx, |a, cx| a.new_chat(cx));
+    assert!(chat.read(cx, |a, _| a.failure().is_none() && a.warming));
+    chat.wait_turn(cx);
     assert!(chat.read(cx, |a, _| a.failure().is_none() && a.can_send()));
 }
 
@@ -846,4 +848,187 @@ fn tool_details_are_short() {
     );
     assert_eq!(detail(&[diff]).unwrap(), "main.tex: +1 −1");
     assert_eq!(detail(&[]), None);
+}
+
+/// Config options as an agent sends them: a model, a reasoning effort and a mode.
+fn config_options(model: &str, effort: &str, mode: &str) -> Value {
+    json!([
+        { "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+          "currentValue": mode,
+          "options": [{ "value": "ask", "name": "Ask" }, { "value": "full", "name": "Full" }] },
+        { "id": "model", "name": "Model", "category": "model", "type": "select",
+          "currentValue": model,
+          "options": [{ "value": "m1", "name": "One" }, { "value": "m2", "name": "Two" }] },
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+          "currentValue": effort,
+          "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] },
+    ])
+}
+
+/// The current value of the session's option `id`.
+fn option_value(a: &AgentPanel, id: &str) -> Option<String> {
+    let (_, s) = a.live_session()?;
+    let o = s.config_options.iter().find(|o| o.id.to_string() == id)?;
+    options::select(o).map(|(current, _)| current.to_string())
+}
+
+#[gpui::test]
+fn the_model_and_effort_are_chosen_before_the_first_message_and_remembered(
+    cx: &mut TestAppContext,
+) {
+    let Some(chat) = Chat::new(cx, |_| {
+        json!({ "on": {
+            "session/new": [{ "respond": {
+                "sessionId": "s1", "configOptions": config_options("m1", "low", "ask"),
+            }}],
+            "session/set_config_option": [
+                [{ "respond": { "configOptions": config_options("m1", "low", "full") } }],
+                // Choosing the model changes the effort too.
+                [{ "respond": { "configOptions": config_options("m2", "high", "full") } }],
+            ],
+            "session/prompt": [[
+                update(json!({ "sessionUpdate": "config_option_update",
+                    "configOptions": config_options("m2", "low", "full") })),
+                says("Ok"),
+            ]],
+        }})
+    }) else {
+        return;
+    };
+    // Showing the panel opens a session: its options are there before any message.
+    chat.draw(cx);
+    chat.wait_turn(cx);
+    assert!(chat.fake.requests("session/prompt").is_empty());
+    assert_eq!(chat.fake.requests("session/new").len(), 1);
+    let shown = chat.read(cx, |a, _| {
+        let (_, s) = a.live_session().unwrap();
+        (options::composer_options(&s.config_options).iter())
+            .map(|o| o.id.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(shown, ["model", "effort"]);
+    chat.draw(cx);
+
+    chat.update(cx, |a, cx| {
+        a.set_config_option("mode".into(), "full".into(), cx)
+    });
+    chat.wait(cx, "the mode", |a, _| {
+        option_value(a, "mode").as_deref() == Some("full")
+    });
+    chat.update(cx, |a, cx| {
+        a.set_config_option("model".into(), "m2".into(), cx)
+    });
+    chat.wait(cx, "the model", |a, _| {
+        option_value(a, "model").as_deref() == Some("m2")
+    });
+    assert_eq!(
+        chat.read(cx, |a, _| option_value(a, "effort")).unwrap(),
+        "high"
+    );
+    let set = chat.fake.requests("session/set_config_option");
+    assert_eq!(
+        set[1]["params"],
+        json!({ "sessionId": "s1", "configId": "model", "value": "m2" })
+    );
+    // The model is remembered for the agent, not the mode.
+    let choices = chat
+        .workspace
+        .read_with(cx, |ws, _| ws.settings.agent_choices.clone());
+    let fake = choices.get(FakeAgent::ID).unwrap();
+    assert_eq!(fake.get("model").map(String::as_str), Some("m2"));
+    assert!(!fake.contains_key("mode"));
+
+    // The agent changes an option on its own.
+    chat.send(cx, "Hi");
+    chat.wait_turn(cx);
+    assert_eq!(
+        chat.read(cx, |a, _| option_value(a, "effort")).unwrap(),
+        "low"
+    );
+
+    // A new session starts with the remembered model, chosen once.
+    chat.update(cx, |a, cx| a.new_chat(cx));
+    chat.wait_turn(cx);
+    assert_eq!(chat.fake.requests("session/new").len(), 2);
+    let set = chat.fake.requests("session/set_config_option");
+    assert_eq!(set.len(), 3);
+    assert_eq!(set[2]["params"]["configId"], "model");
+    assert_eq!(set[2]["params"]["value"], "m2");
+    assert_eq!(
+        chat.read(cx, |a, _| option_value(a, "model")).unwrap(),
+        "m2"
+    );
+    chat.draw(cx);
+}
+
+#[gpui::test]
+fn going_back_to_a_message_puts_the_files_back_and_starts_over(cx: &mut TestAppContext) {
+    let Some(chat) = Chat::new(cx, |_| on_prompt(vec![says("Done.")])) else {
+        return;
+    };
+    let main = chat.dir.join("main.tex");
+    let added = chat.dir.join("added.tex");
+    let before = std::fs::read_to_string(&main).unwrap();
+    // Two turns; the files change after each (as the agent would).
+    chat.send(cx, "First");
+    chat.wait_turn(cx);
+    std::fs::write(&main, "One.\n").unwrap();
+    chat.send(cx, "Second");
+    chat.wait_turn(cx);
+    std::fs::write(&main, "Two.\n").unwrap();
+    std::fs::write(&added, "New.\n").unwrap();
+    chat.draw(cx);
+
+    let user = |chat: &Chat, cx: &mut TestAppContext, text: &str| {
+        chat.read(cx, |a, _| {
+            (a.entries.iter())
+                .position(|e| matches!(e, Entry::User { prompt, .. } if prompt.display == text))
+                .unwrap()
+        })
+    };
+    let rewind = |chat: &Chat, cx: &mut TestAppContext, ix: usize| {
+        chat.update(cx, |_, cx| {
+            cx.emit(AgentPanelEvent::Request(AgentOp::Rewind(ix)))
+        });
+        chat.wait_turn(cx);
+    };
+    let composer = |chat: &Chat, cx: &mut TestAppContext| {
+        chat.read(cx, |a, cx| a.composer.read(cx).value().to_string())
+    };
+
+    let ix = user(&chat, cx, "Second");
+    rewind(&chat, cx, ix);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "One.\n");
+    assert!(!added.exists());
+    assert_eq!(chat.transcript(cx), ["user: First", "agent: Done."]);
+    assert_eq!(composer(&chat, cx), "Second");
+    // A new session, told what was said before.
+    assert_eq!(chat.fake.requests("session/new").len(), 2);
+    chat.send(cx, "Second, better");
+    chat.wait_turn(cx);
+    let prompts = chat.fake.requests("session/prompt");
+    assert_eq!(prompts.len(), 3);
+    let last = prompts[2]["params"]["prompt"].to_string();
+    assert!(last.contains("You are working in TeXoria"), "{last}");
+    assert!(last.contains("continues an earlier conversation"), "{last}");
+    assert!(
+        last.contains("User: First") && last.contains("You: Done."),
+        "{last}"
+    );
+    assert!(!last.contains("User: Second"), "{last}");
+    chat.draw(cx);
+
+    // Back to the first message: the files as before any turn, and nothing to tell.
+    rewind(&chat, cx, 0);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), before);
+    assert!(chat.transcript(cx).is_empty());
+    assert_eq!(composer(&chat, cx), "First");
+    chat.send(cx, "First again");
+    chat.wait_turn(cx);
+    let prompts = chat.fake.requests("session/prompt");
+    let last = prompts.last().unwrap()["params"]["prompt"].to_string();
+    assert!(
+        !last.contains("continues an earlier conversation"),
+        "{last}"
+    );
 }

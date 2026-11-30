@@ -360,8 +360,10 @@ impl Workspace {
             .map(|(s, exe)| s.stdio_config(&exe))
             .collect();
         let (preferred, custom) = (settings.agent.clone(), settings.custom_agents.clone());
+        let choices = settings.agent_choices.clone();
         agent.update(cx, |a, cx| {
             a.set_mcp(configs);
+            a.set_choices(choices);
             a.configure(preferred, custom, cx);
         });
         let tool_task = cx.forward(tool_calls, |this, call, cx| this.on_tool_call(call, cx));

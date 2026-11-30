@@ -32,6 +32,23 @@ impl Workspace {
                 let id = id.clone();
                 self.update_settings(|s| s.agent = Some(id), window, cx);
             }
+            AgentPanelEvent::Remember {
+                agent,
+                config,
+                value,
+            } => {
+                let (agent, config, value) = (agent.clone(), config.clone(), value.clone());
+                self.update_settings(
+                    |s| {
+                        s.agent_choices
+                            .entry(agent)
+                            .or_default()
+                            .insert(config, value);
+                    },
+                    window,
+                    cx,
+                );
+            }
             AgentPanelEvent::Allow => {
                 if let Some(dir) = self.project_dir() {
                     self.update_settings(|s| s.allow_agents(dir), window, cx);
@@ -67,12 +84,14 @@ impl Workspace {
                 self.agent.update(cx, |a, cx| a.undo(paths, cx));
                 self.reload_from_disk(window, cx);
             }
+            // The files are reloaded once put back (the end of `Busy`).
+            AgentOp::Rewind(ix) => self.agent.update(cx, |a, cx| a.rewind(ix, window, cx)),
         }
     }
 
     /// A chat message, with the open file and its selection.
     pub(super) fn chat_prompt(&self, text: String, cx: &App) -> Prompt {
-        let mut prompt = Prompt::new(text.clone(), text);
+        let mut prompt = Prompt::typed(text);
         if self.diff_active {
             return prompt;
         }
@@ -177,6 +196,7 @@ impl Workspace {
             blocks: vec![text_block(tex_agent::prompt::rewrite(
                 &rel, first, last, &text, &how,
             ))],
+            typed: None,
         };
         self.show_agent(window, cx);
         self.run_agent_op(AgentOp::Send(prompt), window, cx);

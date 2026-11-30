@@ -103,6 +103,10 @@ impl Workspace {
             self.agent
                 .update(cx, |a, cx| a.configure(preferred, custom, cx));
         }
+        if self.settings.agent_choices != old.agent_choices {
+            let choices = self.settings.agent_choices.clone();
+            self.agent.update(cx, |a, _| a.set_choices(choices));
+        }
         if self.settings.agent_projects != old.agent_projects {
             self.sync_agent(cx);
         }

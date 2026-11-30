@@ -8,11 +8,12 @@
 //! the buffers saved first are emitted as `AgentPanelEvent::Request`, like the
 //! Git panel's.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Position, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{
@@ -22,7 +23,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tex_agent::prompt::Rewrite;
+use tex_agent::prompt::{Rewrite, Said};
 use tex_agent::{
     Agent, AgentSpec, Change, ChangeKind, Checkpoint, CustomAgent, Event, Reply, RpcError, acp,
     checkpoint, prompt,
@@ -54,6 +55,9 @@ pub struct Prompt {
     /// A note under it (the attached selection).
     pub caption: Option<SharedString>,
     pub blocks: Vec<acp::ContentBlock>,
+    /// What the user typed, which going back to the message puts back in the message box
+    /// (`None` for the requests behind buttons, whose display is only a label).
+    pub typed: Option<String>,
 }
 
 impl Prompt {
@@ -62,6 +66,15 @@ impl Prompt {
             display: display.into(),
             caption: None,
             blocks: vec![text_block(text)],
+            typed: None,
+        }
+    }
+
+    /// A message typed in the chat.
+    pub fn typed(text: String) -> Self {
+        Self {
+            typed: Some(text.clone()),
+            ..Self::new(text.clone(), text)
         }
     }
 }
@@ -77,6 +90,8 @@ pub enum AgentOp {
     Send(Prompt),
     /// Put back the files (relative paths; all of them if `None`).
     Undo(Option<Vec<PathBuf>>),
+    /// Go back to the user's message at this index of the chat (the user confirmed).
+    Rewind(usize),
 }
 
 pub enum AgentPanelEvent {
@@ -94,6 +109,13 @@ pub enum AgentPanelEvent {
     },
     /// The user picked another agent.
     Choose(String),
+    /// The user chose a value of the agent's option (model, effort…): new sessions of that
+    /// agent start with it.
+    Remember {
+        agent: String,
+        config: String,
+        value: String,
+    },
     /// The user lets agents work in this project.
     Allow,
     FixErrors,
@@ -107,8 +129,10 @@ impl EventEmitter<AgentPanelEvent> for AgentPanel {}
 
 enum Entry {
     User {
-        text: SharedString,
-        caption: Option<SharedString>,
+        prompt: Prompt,
+        /// The project before the agent's turn (`None` until taken, or if the turn
+        /// never started).
+        checkpoint: Option<Arc<Checkpoint>>,
     },
     Agent(Entity<TextViewState>),
     Thought {
@@ -159,6 +183,8 @@ struct Live {
 struct Session {
     id: acp::SessionId,
     modes: Option<acp::SessionModeState>,
+    /// The options the user may choose (model, effort, mode…), always all of them.
+    config_options: Vec<acp::SessionConfigOption>,
     /// The project's context was sent.
     primed: bool,
 }
@@ -198,6 +224,17 @@ pub struct AgentPanel {
     queued: Option<Prompt>,
     /// The agents were asked for (they are looked for on first use).
     wanted: bool,
+    /// The panel was shown: a session is opened before the first message, for its options.
+    opened: bool,
+    /// A session is being opened outside of a turn.
+    warming: bool,
+    _warm: Task<()>,
+    /// Files are being put back as they were before a message.
+    rewinding: bool,
+    /// The conversation before the message the user went back to, for the next session.
+    history: Option<String>,
+    /// The options chosen for each agent (by id): config id → value id.
+    choices: BTreeMap<String, BTreeMap<String, String>>,
     /// Errors of the last build, to offer fixing them.
     errors: usize,
     scroll: ScrollHandle,
@@ -245,6 +282,12 @@ impl AgentPanel {
             pending: None,
             queued: None,
             wanted: false,
+            opened: false,
+            warming: false,
+            _warm: Task::ready(()),
+            rewinding: false,
+            history: None,
+            choices: BTreeMap::new(),
             errors: 0,
             scroll: ScrollHandle::new(),
             generation: 0,
@@ -274,15 +317,68 @@ impl AgentPanel {
         if self.agents.is_some() && self.current().map(|a| a.id.clone()) != before {
             self.reset(cx);
         }
+        self.warm(cx);
         cx.notify();
     }
 
-    /// The panel is used: look for the agents if not done yet.
+    /// The options chosen before for each agent, for its new sessions.
+    pub fn set_choices(&mut self, choices: BTreeMap<String, BTreeMap<String, String>>) {
+        self.choices = choices;
+    }
+
+    /// The agents are needed (by the Settings window too): look for them if not done yet.
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         if !self.wanted {
             self.wanted = true;
             self.detect(cx);
         }
+    }
+
+    /// The panel is shown: get the agent ready, so that its options can be chosen before the
+    /// first message.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.opened = true;
+        self.activate(cx);
+        self.warm(cx);
+    }
+
+    /// Open a session outside of a turn, if the panel was shown and none is open or opening.
+    fn warm(&mut self, cx: &mut Context<Self>) {
+        let idle = matches!(self.conn, Conn::Idle)
+            || matches!(&self.conn, Conn::Ready(live) if live.session.is_none());
+        if !self.opened
+            || !self.allowed
+            || self.running
+            || self.warming
+            || self.auth.is_some()
+            || !idle
+        {
+            return;
+        }
+        let (Some(dir), Some(spec)) = (self.dir.clone(), self.current().cloned()) else {
+            return;
+        };
+        self.warming = true;
+        let generation = self.generation;
+        self._warm = cx.spawn(async move |this, cx| {
+            let result = Self::ensure_session(this.clone(), spec, dir, generation, cx).await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.warming = false;
+                if let Err(TurnError::Failed(message, details)) = result {
+                    this.conn = Conn::Failed {
+                        message: message.into(),
+                        details: details.map(Into::into),
+                    };
+                }
+                this.flush_queued(cx);
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
     }
 
     /// Look for installed agents (again).
@@ -303,6 +399,7 @@ impl AgentPanel {
                     this.queued = queued;
                 }
                 this.flush_queued(cx);
+                this.warm(cx);
                 cx.notify();
             },
         );
@@ -335,6 +432,7 @@ impl AgentPanel {
             self.queued = None;
         }
         self.flush_queued(cx);
+        self.warm(cx);
         cx.notify();
     }
 
@@ -387,6 +485,10 @@ impl AgentPanel {
         self.signing_in = false;
         self.pending = None;
         self.queued = None;
+        self.warming = false;
+        self._warm = Task::ready(());
+        self.rewinding = false;
+        self.history = None;
         if !self.entries.is_empty() {
             self.entries.clear();
         }
@@ -411,6 +513,8 @@ impl AgentPanel {
         self.entries.clear();
         self.auth = None;
         self.pending = None;
+        self.history = None;
+        self.warm(cx);
         cx.notify();
     }
 
@@ -418,7 +522,8 @@ impl AgentPanel {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() || !self.can_send() {
+        // Sent once the session being opened is ready.
+        if text.is_empty() || !(self.can_send() || self.warming) {
             return;
         }
         self.composer
@@ -432,6 +537,7 @@ impl AgentPanel {
             && self.dir.is_some()
             && self.current().is_some()
             && !matches!(self.conn, Conn::Starting)
+            && !self.warming
     }
 
     /// Start a turn (the buffers are saved).
@@ -439,7 +545,9 @@ impl AgentPanel {
         if !self.can_send() {
             // Not ready yet: the agents are being looked for, or the user
             // has to allow them first.
-            let waiting = self.agents.is_none() || (!self.allowed && self.current().is_some());
+            let waiting = self.agents.is_none()
+                || self.warming
+                || (!self.allowed && self.current().is_some());
             if waiting && !self.running && self.dir.is_some() {
                 self.activate(cx);
                 self.queued = Some(prompt);
@@ -451,9 +559,17 @@ impl AgentPanel {
             return;
         };
         let root = self.root.clone();
+        let user_ix = self.entries.len();
+        // The next checkpoint shares the files that did not change with the last one.
+        let previous = (self.entries.iter().rev())
+            .find_map(|e| match e {
+                Entry::User { checkpoint, .. } => checkpoint.clone(),
+                _ => None,
+            })
+            .or_else(|| self.checkpoint.clone());
         self.entries.push(Entry::User {
-            text: prompt.display.clone(),
-            caption: prompt.caption.clone(),
+            prompt: prompt.clone(),
+            checkpoint: None,
         });
         self.auth = None;
         self.running = true;
@@ -490,13 +606,19 @@ impl AgentPanel {
             // The project as it is before the agent touches it.
             let snapshot_dir = dir.clone();
             let snapshot = cx
-                .background_spawn(async move { Checkpoint::take(&snapshot_dir) })
+                .background_spawn(async move {
+                    Checkpoint::take_after(&snapshot_dir, previous.as_deref())
+                })
                 .await;
             let blocks = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return None;
                 }
-                this.checkpoint = Some(Arc::new(snapshot));
+                let snapshot = Arc::new(snapshot);
+                if let Some(Entry::User { checkpoint, .. }) = this.entries.get_mut(user_ix) {
+                    *checkpoint = Some(snapshot.clone());
+                }
+                this.checkpoint = Some(snapshot);
                 this.git_changes.clear();
                 if !this.changes.is_empty() {
                     // The previous turn's changes are kept.
@@ -515,6 +637,9 @@ impl AgentPanel {
                     }
                     let root = root.clone().unwrap_or_else(|| dir.clone());
                     blocks.push(text_block(prompt::preamble(&root, &dir)));
+                    if let Some(history) = this.history.take() {
+                        blocks.push(text_block(history));
+                    }
                 }
                 blocks.extend(prompt.blocks.clone());
                 Some(blocks)
@@ -626,11 +751,28 @@ impl AgentPanel {
         match agent.new_session(&dir, mcp).await {
             Ok(resp) => {
                 let id = resp.session_id.clone();
+                let mut config_options = resp.config_options.unwrap_or_default();
+                // The choices made in earlier sessions, one at a time: choosing a model may
+                // change the efforts it offers.
+                let remembered = this
+                    .read_with(cx, |this, _| this.choices.get(&spec.id).cloned())
+                    .map_err(stale)?
+                    .unwrap_or_default();
+                for (config, value) in options::remembered_order(&config_options, &remembered) {
+                    if !options::applies(&config_options, &config, &value) {
+                        continue;
+                    }
+                    let set = agent.set_config_option(id.clone(), config.into(), value.into());
+                    if let Ok(r) = set.await {
+                        config_options = r.config_options;
+                    }
+                }
                 this.update(cx, |this, cx| {
                     if let Conn::Ready(live) = &mut this.conn {
                         live.session = Some(Session {
                             id: resp.session_id,
                             modes: resp.modes,
+                            config_options,
                             primed: false,
                         });
                     }
@@ -759,28 +901,129 @@ impl AgentPanel {
         let (Some(cp), Some(dir)) = (self.checkpoint.clone(), self.dir.clone()) else {
             return;
         };
-        let mut failed = Vec::new();
-        for c in &self.changes {
-            if paths.as_ref().is_some_and(|p| !p.contains(&c.path)) || !c.restorable() {
-                continue;
-            }
-            let abs = dir.join(&c.path);
-            let result = match (c.kind, cp.original(&c.path)) {
-                (ChangeKind::Added, _) => remove_added(&dir, &abs),
-                (_, Some(bytes)) => restore(&dir, &abs, bytes),
-                (_, None) => continue,
-            };
-            if let Err(e) = result {
-                failed.push(format!("{}: {e}", c.path.display()));
-            }
-        }
+        let failed = put_back(&dir, &cp, &self.changes, paths.as_deref());
+        self.report_unrestored(failed);
+        cx.emit(AgentPanelEvent::FilesChanged);
+        self.refresh_changes(false, cx);
+    }
+
+    fn report_unrestored(&mut self, failed: Vec<String>) {
         if !failed.is_empty() {
             self.entries.push(Entry::Error(
                 format!("Some files could not be restored:\n{}", failed.join("\n")).into(),
             ));
         }
-        cx.emit(AgentPanelEvent::FilesChanged);
-        self.refresh_changes(false, cx);
+    }
+
+    /// Ask to go back to the user's message at `ix` (then `rewind`).
+    fn confirm_rewind(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running {
+            return;
+        }
+        let weak = cx.entity().downgrade();
+        crate::dialogs::confirm_danger(
+            window,
+            cx,
+            "Go back to this message?".into(),
+            "The project's files are put back as they were before it was sent, and the \
+             messages after it are removed. The agent continues in a new session, with what \
+             was said before."
+                .into(),
+            "Go Back",
+            move |cx| {
+                weak.update(cx, |_, cx| {
+                    cx.emit(AgentPanelEvent::Request(AgentOp::Rewind(ix)))
+                })
+                .ok();
+            },
+        );
+    }
+
+    /// Go back to the user's message at `ix` (the buffers are saved): put the files back as
+    /// they were before it, remove it and what followed from the chat, give its text back to
+    /// the message box, and start a new session that is told the conversation before it.
+    pub fn rewind(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running {
+            return;
+        }
+        let Some(Entry::User { prompt, checkpoint }) = self.entries.get(ix) else {
+            return;
+        };
+        let text = (prompt.typed.clone()).unwrap_or_else(|| prompt.display.to_string());
+        let checkpoint = checkpoint.clone();
+        self.history = self.history_before(ix, cx);
+        self.entries.truncate(ix);
+        self.cancel_permissions();
+        if let Conn::Ready(live) = &mut self.conn {
+            live.session = None;
+        }
+        self.auth = None;
+        self.pending = None;
+        self.checkpoint = None;
+        self.git_changes.clear();
+        if !self.changes.is_empty() {
+            self.changes.clear();
+            cx.emit(AgentPanelEvent::Review {
+                patch: String::new(),
+                open: false,
+            });
+        }
+        // At its end (`set_value` puts the cursor at the start).
+        let last = text.rsplit('\n').next().unwrap_or_default();
+        let end = Position::new(
+            text.matches('\n').count() as u32,
+            last.encode_utf16().count() as u32,
+        );
+        self.composer.update(cx, |c, cx| {
+            c.set_value(text.clone(), window, cx);
+            c.set_cursor_position(end, window, cx);
+        });
+        let (Some(cp), Some(dir)) = (checkpoint, self.dir.clone()) else {
+            self.warm(cx);
+            cx.notify();
+            return;
+        };
+        // The editors wait, as during a turn.
+        self.running = true;
+        self.rewinding = true;
+        cx.emit(AgentPanelEvent::Busy(true));
+        let generation = self.generation;
+        self.turn = cx.background_then(
+            move || put_back(&dir, &cp, &cp.changes(), None),
+            move |this, failed, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.rewinding = false;
+                this.report_unrestored(failed);
+                this.end_turn(cx);
+                this.warm(cx);
+            },
+        );
+        cx.notify();
+    }
+
+    /// The conversation before the entry `end`, for a new session.
+    fn history_before(&self, end: usize, cx: &App) -> Option<String> {
+        // The agent's messages are read out of their views.
+        let replies: Vec<String> = (self.entries[..end].iter())
+            .filter_map(|e| match e {
+                Entry::Agent(state) => Some(state.read(cx).rendered_text().source().to_string()),
+                _ => None,
+            })
+            .collect();
+        let mut replies = replies.iter();
+        let said: Vec<Said> = (self.entries[..end].iter())
+            .filter_map(|e| match e {
+                Entry::User { prompt, .. } => Some(Said::User(
+                    prompt.typed.as_deref().unwrap_or(&prompt.display),
+                )),
+                Entry::Agent(_) => replies.next().map(|r| Said::Agent(r)),
+                Entry::Tool(t) => Some(Said::Tool(&t.title)),
+                _ => None,
+            })
+            .collect();
+        prompt::history(&said)
     }
 
     /// Accept every change: it is no longer offered for review.
@@ -972,6 +1215,11 @@ impl AgentPanel {
                     modes.current_mode_id = m.current_mode_id;
                 }
             }
+            acp::SessionUpdate::ConfigOptionUpdate(u) => {
+                if let Some(s) = self.session_mut() {
+                    s.config_options = u.config_options;
+                }
+            }
             _ => {}
         }
     }
@@ -1063,6 +1311,10 @@ impl AgentPanel {
                 match result {
                     Ok(_) => {
                         this.auth = None;
+                        // Signed in before any message: the session can be opened now.
+                        if this.pending.is_none() {
+                            this.warm(cx);
+                        }
                         if let Some(prompt) = this.pending.take() {
                             // The user message is shown again by `send`.
                             if let Some(ix) = this
@@ -1114,6 +1366,56 @@ impl AgentPanel {
         .detach();
     }
 
+    /// Choose `value` for the session's option `config`; new sessions of the same agent start
+    /// with it too (but for the mode).
+    fn set_config_option(&mut self, config: String, value: String, cx: &mut Context<Self>) {
+        let Some((agent, s)) = self.live_session() else {
+            return;
+        };
+        let remember = !s
+            .config_options
+            .iter()
+            .any(|o| o.id.to_string() == config && options::is_mode(o));
+        let (agent, session) = (agent.clone(), s.id.clone());
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let set = agent.set_config_option(
+                session.clone(),
+                config.clone().into(),
+                value.clone().into(),
+            );
+            let result = set.await;
+            this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(r) => {
+                        if let Some(s) = this.session_mut()
+                            && s.id == session
+                        {
+                            s.config_options = r.config_options;
+                        }
+                        if remember {
+                            let agent = agent.spec.id.clone();
+                            cx.emit(AgentPanelEvent::Remember {
+                                agent,
+                                config,
+                                value,
+                            });
+                        }
+                    }
+                    Err(e) => this.entries.push(Entry::Error(
+                        format!("The option was not changed: {e}").into(),
+                    )),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     // ── Rendering ────────────────────────────────────────────────────────
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1151,10 +1453,22 @@ impl AgentPanel {
                         }),
                     )
             });
+        // The mode as an option, if the agent offers it so; else its modes.
+        let mode_option = self.live_session().and_then(|(_, s)| {
+            let o = s.config_options.iter().find(|o| options::is_mode(o))?;
+            options::picker(
+                "agent-mode",
+                o,
+                cx.entity().downgrade(),
+                Some("How the agent works: what it may do without asking"),
+                false,
+                false,
+            )
+        });
         let modes = self
             .live_session()
             .and_then(|(_, s)| s.modes.clone())
-            .filter(|m| m.available_modes.len() > 1);
+            .filter(|m| m.available_modes.len() > 1 && mode_option.is_none());
         let mode_picker = modes.map(|m| {
             let current = m
                 .available_modes
@@ -1190,6 +1504,7 @@ impl AgentPanel {
             .border_b_1()
             .border_color(theme.sidebar_border)
             .child(div().flex_1().min_w_0().child(picker))
+            .children(mode_option)
             .children(mode_picker)
             .child(
                 ui::icon_button("agent-new-chat", Glyph::NewChat, "New chat")
@@ -1289,24 +1604,56 @@ impl AgentPanel {
     fn render_entry(&self, ix: usize, entry: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         match entry {
-            Entry::User { text, caption } => v_flex()
-                .items_end()
-                .gap_0p5()
-                .child(
-                    div()
-                        .max_w(relative(0.92))
-                        .px_2p5()
-                        .py_1p5()
-                        .rounded(theme.radius)
-                        .bg(theme.sidebar_accent)
-                        .text_base()
-                        .text_color(theme.foreground)
-                        .child(text.clone()),
-                )
-                .when_some(caption.clone(), |d, c| {
-                    d.child(div().text_sm().text_color(theme.muted_foreground).child(c))
-                })
-                .into_any_element(),
+            Entry::User { prompt, .. } => {
+                let group: SharedString = format!("agent-user-{ix}").into();
+                let copied = (prompt.typed.clone()).unwrap_or_else(|| prompt.display.to_string());
+                let actions = h_flex()
+                    .gap_0p5()
+                    .opacity(0.)
+                    .group_hover(group.clone(), |s| s.opacity(1.))
+                    .child(
+                        ui::icon_button(("agent-copy", ix), Glyph::Copy, "Copy")
+                            .xsmall()
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
+                            }),
+                    )
+                    .when(prompt.typed.is_some(), |d| {
+                        d.child(
+                            ui::icon_button(
+                                ("agent-rewind", ix),
+                                Glyph::Edit,
+                                "Edit: go back to this message",
+                            )
+                            .xsmall()
+                            .disabled(self.running)
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| this.confirm_rewind(ix, window, cx),
+                            )),
+                        )
+                    });
+                v_flex()
+                    .id(group.clone())
+                    .group(group)
+                    .items_end()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .max_w(relative(0.92))
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded(theme.radius)
+                            .bg(theme.sidebar_accent)
+                            .text_base()
+                            .text_color(theme.foreground)
+                            .child(prompt.display.clone()),
+                    )
+                    .when_some(prompt.caption.clone(), |d, c| {
+                        d.child(div().text_sm().text_color(theme.muted_foreground).child(c))
+                    })
+                    .child(actions)
+                    .into_any_element()
+            }
             Entry::Agent(state) => div()
                 .text_base()
                 .text_color(theme.foreground)
@@ -1621,6 +1968,7 @@ impl AgentPanel {
                     h_flex().child(Button::new("agent-retry").label("Start Again").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.conn = Conn::Idle;
+                            this.warm(cx);
                             cx.notify();
                         }),
                     )),
@@ -1686,6 +2034,17 @@ impl AgentPanel {
         let theme = cx.theme();
         let enabled = self.allowed && self.current().is_some() && self.dir.is_some();
         let running = self.running;
+        let weak = cx.entity().downgrade();
+        let pickers: Vec<AnyElement> = match self.live_session() {
+            Some((_, s)) => options::composer_options(&s.config_options)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, o)| {
+                    options::picker(("agent-option", i), o, weak.clone(), None, true, running)
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         v_flex()
             .p_2()
             .gap_1p5()
@@ -1695,15 +2054,23 @@ impl AgentPanel {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
+                    .child(if pickers.is_empty() {
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_sm()
                             .text_color(theme.muted_foreground)
-                            .child("↵ to send, ⇧↵ for a new line"),
-                    )
+                            .child("↵ to send, ⇧↵ for a new line")
+                            .into_any_element()
+                    } else {
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_wrap()
+                            .children(pickers)
+                            .into_any_element()
+                    })
                     .child(if running {
                         Button::new("agent-stop")
                             .warning()
@@ -1715,7 +2082,7 @@ impl AgentPanel {
                             .primary()
                             .icon(Glyph::Send)
                             .label("Send")
-                            .disabled(!self.can_send())
+                            .disabled(!(self.can_send() || self.warming))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
                     }),
             )
@@ -1770,7 +2137,7 @@ impl Render for AgentPanel {
                     .enumerate()
                     .map(|(ix, e)| self.render_entry(ix, e, cx))
                     .collect();
-                let starting = matches!(self.conn, Conn::Starting);
+                let starting = matches!(self.conn, Conn::Starting) || self.warming;
                 v_flex()
                     .id("agent-chat")
                     .flex_1()
@@ -1785,8 +2152,10 @@ impl Render for AgentPanel {
                     .children(entries)
                     .children(self.render_auth(cx))
                     .children(self.render_failure(cx))
-                    .when(self.running, |d| {
-                        let label = if starting {
+                    .when(self.running || self.warming, |d| {
+                        let label = if self.rewinding {
+                            "Putting the files back…".to_string()
+                        } else if starting {
                             format!("Starting {}…", self.agent_name().unwrap_or_default())
                         } else {
                             "Working…".to_string()
@@ -1853,6 +2222,32 @@ fn runs_programs(name: &str) -> bool {
     let name = name.split(':').next().unwrap_or_default();
     let name = name.trim_end_matches(['.', ' ']);
     RUNS_PROGRAMS.iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
+/// Undo `changes` from the checkpoint `cp` of the project in `dir` (only those at `only`, if
+/// given); the files that could not be put back, with why. Blocking.
+fn put_back(
+    dir: &Path,
+    cp: &Checkpoint,
+    changes: &[Change],
+    only: Option<&[PathBuf]>,
+) -> Vec<String> {
+    let mut failed = Vec::new();
+    for c in changes {
+        if only.is_some_and(|p| !p.contains(&c.path)) || !c.restorable() {
+            continue;
+        }
+        let abs = dir.join(&c.path);
+        let result = match (c.kind, cp.original(&c.path)) {
+            (ChangeKind::Added, _) => remove_added(dir, &abs),
+            (_, Some(bytes)) => restore(dir, &abs, bytes),
+            (_, None) => continue,
+        };
+        if let Err(e) = result {
+            failed.push(format!("{}: {e}", c.path.display()));
+        }
+    }
+    failed
 }
 
 /// Put `bytes` back at `abs`, a file of the project. A link the agent put
@@ -2005,3 +2400,5 @@ fn stderr_details(agent: &tex_agent::Agent) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+mod options;

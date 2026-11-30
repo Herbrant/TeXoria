@@ -288,7 +288,14 @@ texoria ─┬─ tex-compile ── tex-log
     complete. Messages and the context-menu edits (`RewriteSelection`, `EditWithAgent`) go
     through `AgentPanelEvent::Request` so the buffers are saved first; the workspace adds the
     open file and the selection to chat messages. The review is a `DiffSource::Agent` diff tab
-    (no repository) with per-file undo. `agent_tools.rs` forwards the MCP calls to
+    (no repository) with per-file undo. Once the panel was shown, a session is opened outside of
+    a turn (`warm`) so that its ACP config options (model, effort: `agent_panel/options.rs`)
+    can be chosen before the first message; the non-mode choices are kept per agent in
+    `Settings::agent_choices` and applied to new sessions. Each user message keeps the
+    checkpoint of its turn (`Checkpoint::take_after` shares unchanged files with the previous
+    one): going back to it (`AgentOp::Rewind`) restores the files, truncates the chat and
+    starts a new session told the earlier conversation (`prompt::history`), since ACP cannot
+    truncate an agent's context. `agent_tools.rs` forwards the MCP calls to
     `Workspace::on_tool_call`; a `build` call is answered by the first run that starts after
     it (`ToolWaiter`, compile ids).
   - `spell.rs`: each `Buffer` has a `BufferSpell` (a `TextDecorationCollection` of wavy

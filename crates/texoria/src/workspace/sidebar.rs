@@ -13,7 +13,7 @@ impl Workspace {
                 self.files.update(cx, |f, cx| f.refresh(cx));
             }
             Sidebar::Search | Sidebar::SourceControl => {}
-            Sidebar::Agent => self.agent.update(cx, |a, cx| a.activate(cx)),
+            Sidebar::Agent => self.agent.update(cx, |a, cx| a.open(cx)),
         }
         cx.notify();
     }

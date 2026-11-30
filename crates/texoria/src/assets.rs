@@ -95,6 +95,7 @@ glyphs! {
     Send => "send-horizontal",
     NewChat => "message-square-plus",
     Edit => "pencil",
+    Copy => "copy",
     Read => "eye",
     Search => "search",
     Terminal => "terminal",
