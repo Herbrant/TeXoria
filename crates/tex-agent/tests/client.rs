@@ -242,6 +242,38 @@ fn modes_sign_in_and_cancel() {
 }
 
 #[test]
+fn chooses_a_config_option() {
+    let options = json!([{
+        "id": "model", "name": "Model", "category": "model", "type": "select",
+        "currentValue": "m2",
+        "options": [{ "value": "m1", "name": "One" }, { "value": "m2", "name": "Two" }],
+    }]);
+    let fake = Fake::new(json!({
+        "on": {
+            "session/set_config_option": [{ "respond": { "configOptions": options } }],
+        },
+    }));
+    let (agent, _rx) = fake.start(|_| {});
+    let resp = block_on(agent.set_config_option(
+        acp::SessionId::new("s1"),
+        acp::SessionConfigId::new("model"),
+        acp::SessionConfigValueId::new("m2"),
+    ))
+    .unwrap();
+    assert_eq!(resp.config_options.len(), 1);
+    assert_eq!(resp.config_options[0].id.to_string(), "model");
+    let set = fake
+        .log()
+        .into_iter()
+        .find(|m| m["method"] == "session/set_config_option")
+        .unwrap();
+    assert_eq!(
+        set["params"],
+        json!({ "sessionId": "s1", "configId": "model", "value": "m2" })
+    );
+}
+
+#[test]
 fn refuses_what_it_does_not_understand() {
     let fake = Fake::new(json!({
         "on": {

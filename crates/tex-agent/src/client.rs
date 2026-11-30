@@ -237,6 +237,20 @@ impl Agent {
         ))
     }
 
+    /// Choose a value of one of the session's options (model, reasoning effort…); the answer
+    /// lists all of them again, since one may change the others.
+    pub fn set_config_option(
+        &self,
+        session: acp::SessionId,
+        config: acp::SessionConfigId,
+        value: acp::SessionConfigValueId,
+    ) -> impl Future<Output = Result<acp::SetSessionConfigOptionResponse, RpcError>> {
+        call(self.conn.request(
+            "session/set_config_option",
+            acp::SetSessionConfigOptionRequest::new(session, config, value),
+        ))
+    }
+
     /// The end of what the agent wrote on stderr (to explain a failure).
     pub fn stderr_tail(&self) -> String {
         self.stderr.lock().unwrap().clone()

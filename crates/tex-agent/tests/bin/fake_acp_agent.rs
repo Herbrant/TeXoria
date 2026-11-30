@@ -33,7 +33,8 @@
 //! A request whose actions do not answer it gets a default answer:
 //! `initialize` → `{"protocolVersion": 1}`, `session/new` →
 //! `{"sessionId": "s1"}`, `session/prompt` → `{"stopReason": "end_turn"}`,
-//! `authenticate`, `session/set_mode` → `{}`, anything else → error -32601.
+//! `authenticate`, `session/set_mode` → `{}`, `session/set_config_option` →
+//! `{"configOptions": []}`, anything else → error -32601.
 //!
 //! Actions (an object with one key):
 //!
@@ -258,6 +259,7 @@ fn default_result(method: &str) -> Option<Value> {
         "session/new" => json!({ "sessionId": "s1" }),
         "session/prompt" => json!({ "stopReason": "end_turn" }),
         "authenticate" | "session/set_mode" => json!({}),
+        "session/set_config_option" => json!({ "configOptions": [] }),
         _ => return None,
     })
 }

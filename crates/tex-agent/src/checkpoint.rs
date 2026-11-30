@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tex_project::files;
@@ -36,7 +37,8 @@ const LIMITS: Limits = Limits {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Snapshot {
-    Bytes(Vec<u8>),
+    /// Shared with the checkpoints before it while the file is the same.
+    Bytes(Arc<[u8]>),
     Stamp(u64, Option<SystemTime>),
 }
 
@@ -89,10 +91,17 @@ impl Change {
 impl Checkpoint {
     /// Record the files of `dir` (not `.git` nor `.texoria`). Blocking.
     pub fn take(dir: &Path) -> Checkpoint {
-        Self::take_with(dir, LIMITS)
+        Self::take_with(dir, None, LIMITS)
     }
 
-    fn take_with(dir: &Path, limits: Limits) -> Checkpoint {
+    /// Like [`Checkpoint::take`], sharing with `prev` the contents of the files
+    /// that did not change since: a checkpoint per turn then costs about one
+    /// copy of the project plus what the turns changed. Blocking.
+    pub fn take_after(dir: &Path, prev: Option<&Checkpoint>) -> Checkpoint {
+        Self::take_with(dir, prev.filter(|p| p.dir == dir), LIMITS)
+    }
+
+    fn take_with(dir: &Path, prev: Option<&Checkpoint>, limits: Limits) -> Checkpoint {
         let taken = SystemTime::now();
         let mut files = BTreeMap::new();
         let mut total = 0u64;
@@ -109,7 +118,11 @@ impl Checkpoint {
                 match std::fs::read(&path) {
                     Ok(bytes) => {
                         total += len;
-                        Snapshot::Bytes(bytes)
+                        let same = match prev.and_then(|p| p.files.get(&rel)) {
+                            Some(Snapshot::Bytes(old)) if **old == *bytes => Some(old.clone()),
+                            _ => None,
+                        };
+                        Snapshot::Bytes(same.unwrap_or_else(|| bytes.into()))
                     }
                     // Still recorded: it existed.
                     Err(_) => stamp,
@@ -175,7 +188,7 @@ impl Checkpoint {
             }
             let changed = match before {
                 Snapshot::Bytes(old) => match std::fs::read(&abs) {
-                    Ok(new) if new != *old => Some(Some(new)),
+                    Ok(new) if *new != **old => Some(Some(new)),
                     _ => None,
                 },
                 Snapshot::Stamp(len, modified) => std::fs::metadata(&abs)
@@ -240,7 +253,7 @@ impl Checkpoint {
             if m.len() > self.limits.file {
                 Some(Snapshot::Stamp(m.len(), m.modified().ok()))
             } else {
-                std::fs::read(&abs).ok().map(Snapshot::Bytes)
+                std::fs::read(&abs).ok().map(|b| Snapshot::Bytes(b.into()))
             }
         });
         match snapshot {
@@ -335,7 +348,7 @@ fn hooks_path(config: &Path, top: &Path) -> Option<PathBuf> {
 
 fn bytes(s: &Snapshot) -> Option<Vec<u8>> {
     match s {
-        Snapshot::Bytes(b) => Some(b.clone()),
+        Snapshot::Bytes(b) => Some(b.to_vec()),
         Snapshot::Stamp(..) => None,
     }
 }
@@ -514,6 +527,40 @@ mod tests {
     }
 
     #[test]
+    fn later_checkpoints_share_what_did_not_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::write(d.join("main.tex"), "one\n").unwrap();
+        std::fs::write(d.join("same.tex"), "same\n").unwrap();
+        let first = Checkpoint::take(d);
+        std::fs::write(d.join("main.tex"), "two\n").unwrap();
+        let second = Checkpoint::take_after(d, Some(&first));
+
+        let shared = |rel: &str| match (
+            first.files.get(Path::new(rel)),
+            second.files.get(Path::new(rel)),
+        ) {
+            (Some(Snapshot::Bytes(a)), Some(Snapshot::Bytes(b))) => Arc::ptr_eq(a, b),
+            _ => panic!("{rel} not kept"),
+        };
+        assert!(shared("same.tex"));
+        assert!(!shared("main.tex"));
+        assert_eq!(second.original(Path::new("main.tex")), Some(&b"two\n"[..]));
+
+        // The first one still knows the project as it was before both.
+        std::fs::write(d.join("main.tex"), "three\n").unwrap();
+        let changes = first.changes();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].before.as_deref(), Some(&b"one\n"[..]));
+
+        // Another folder's checkpoint shares nothing.
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("same.tex"), "same\n").unwrap();
+        let elsewhere = Checkpoint::take_after(other.path(), Some(&first));
+        assert!(elsewhere.changes().is_empty());
+    }
+
+    #[test]
     fn never_offers_to_delete_files_it_did_not_see() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
@@ -588,7 +635,7 @@ mod tests {
         std::fs::write(d.join("b.tex"), "abcdefgh").unwrap();
         std::fs::write(d.join("big.pdf"), "x".repeat(20)).unwrap();
         std::fs::write(d.join("same.pdf"), "y".repeat(20)).unwrap();
-        let mut cp = Checkpoint::take_with(d, SMALL);
+        let mut cp = Checkpoint::take_with(d, None, SMALL);
         assert!(cp.changes().is_empty());
         // Kept whole up to the total, then only stamped.
         let kept: Vec<bool> = ["a.tex", "b.tex", "big.pdf"]
@@ -642,7 +689,7 @@ mod tests {
     #[test]
     fn added_files_too_large_to_keep() {
         let dir = tempfile::tempdir().unwrap();
-        let cp = Checkpoint::take_with(dir.path(), SMALL);
+        let cp = Checkpoint::take_with(dir.path(), None, SMALL);
         std::fs::write(dir.path().join("out.pdf"), "x".repeat(30)).unwrap();
         let changes = cp.changes();
         assert_eq!(changes[0].after, None);
@@ -693,7 +740,7 @@ mod tests {
             std::fs::write(d.join(f), f).unwrap();
         }
         let few = Limits { files: 2, ..SMALL };
-        let cp = Checkpoint::take_with(d, few);
+        let cp = Checkpoint::take_with(d, None, few);
         assert!(!cp.complete);
         assert_eq!(cp.files.len(), 2);
 
@@ -703,7 +750,7 @@ mod tests {
         std::fs::write(d.join("1/2/3/deep.tex"), "x").unwrap();
         std::fs::write(d.join("1/shallow.tex"), "x").unwrap();
         let shallow = Limits { depth: 2, ..SMALL };
-        let cp = Checkpoint::take_with(d, shallow);
+        let cp = Checkpoint::take_with(d, None, shallow);
         assert!(!cp.complete);
         assert!(cp.had(Path::new("1/shallow.tex")));
         assert!(!cp.had(Path::new("1/2/3/deep.tex")));

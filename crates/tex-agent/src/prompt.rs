@@ -9,6 +9,10 @@ use crate::mcp::SERVER_NAME;
 
 /// At most this many problems are listed in a request.
 const MAX_PROBLEMS: usize = 40;
+/// At most this many characters of an earlier conversation are sent again,
+/// and of each of its messages.
+const MAX_HISTORY: usize = 40_000;
+const MAX_SAID: usize = 8_000;
 
 /// Ways to rewrite a passage, offered in the editor's context menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +78,65 @@ pub fn preamble(root: &Path, dir: &Path) -> String {
         dir = dir.display(),
         root = root.display(),
     )
+}
+
+/// A part of an earlier conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said<'a> {
+    User(&'a str),
+    Agent(&'a str),
+    /// A tool the agent used, by its title.
+    Tool(&'a str),
+}
+
+/// The conversation a new session continues (the user went back to an earlier
+/// message): its most recent part, as the first session saw it.
+pub fn history(said: &[Said]) -> Option<String> {
+    let mut parts: Vec<String> = said
+        .iter()
+        .filter_map(|s| {
+            let (who, text) = match s {
+                Said::User(t) => ("User", t),
+                Said::Agent(t) => ("You", t),
+                Said::Tool(t) => ("You used a tool", t),
+            };
+            let text = text.trim();
+            (!text.is_empty()).then(|| format!("{who}: {}", cut(text, MAX_SAID)))
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut total = 0;
+    let mut keep = parts.len();
+    while keep > 0 && total + parts[keep - 1].len() <= MAX_HISTORY {
+        keep -= 1;
+        total += parts[keep].len();
+    }
+    // The last message is kept whatever its length (it is cut already).
+    let keep = keep.min(parts.len() - 1);
+    let mut kept = parts.split_off(keep);
+    if keep > 0 {
+        kept.insert(0, "(Earlier messages are left out.)".to_string());
+    }
+    Some(format!(
+        "This chat continues an earlier conversation with you, of which the user took back \
+         the later messages. The files are as they are now on disk, not as the conversation \
+         may suggest: read them again before editing. The conversation so far:\n\n{}",
+        kept.join("\n\n")
+    ))
+}
+
+/// At most `max` bytes of `text`, cut at a character boundary.
+fn cut(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
 }
 
 /// Ask to fix the errors of the last build.
@@ -323,6 +386,29 @@ mod tests {
             let inner = &fenced[fence.len() + 6..fenced.len() - fence.len() - 1];
             proptest::prop_assert_eq!(inner, text.trim_end_matches('\n'));
         }
+    }
+
+    #[test]
+    fn history_keeps_the_most_recent_messages() {
+        assert_eq!(history(&[]), None);
+        assert_eq!(history(&[Said::Agent("  ")]), None);
+        let h = history(&[
+            Said::User("Fix the intro"),
+            Said::Tool("Edit main.tex"),
+            Said::Agent("Done."),
+        ])
+        .unwrap();
+        assert!(h.ends_with("User: Fix the intro\n\nYou used a tool: Edit main.tex\n\nYou: Done."));
+        assert!(!h.contains("left out"));
+
+        let long = "é".repeat(MAX_SAID);
+        let many: Vec<Said> = std::iter::repeat_n(Said::User(&long), 10).collect();
+        let h = history(&many).unwrap();
+        assert!(h.contains("(Earlier messages are left out.)"));
+        assert!(h.len() < MAX_HISTORY + 1000);
+        assert!(h.ends_with("é…"));
+        // One huge message is still sent, cut.
+        assert!(history(&[Said::User(&long)]).unwrap().ends_with('…'));
     }
 
     #[test]
