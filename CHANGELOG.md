@@ -3,6 +3,23 @@
 Notable changes to TeXoria, newest first. Each release's section is also its GitHub release notes
 (`scripts/release-notes.sh`), so every release must have one before it is tagged.
 
+## [0.9.1] - 2026-11-30
+
+### Changed
+
+- **Going back to a message can keep the files**: editing one of your messages to the agent now
+  asks whether to **Keep Files** as they are (the changes you kept stay, the default) or to
+  **Restore Files** as they were before you sent it. It used to always put them back, undoing the
+  changes you had kept. ([27d0250](https://github.com/Herbrant/TeXoria/commit/27d0250))
+
+### Fixed
+
+- An agent's edit, a pull or another program's change reloaded into an open file can be undone
+  with ⌘Z (Ctrl+Z) like an edit of yours; reloading used to clear the editor's undo history, so
+  nothing typed before it could be undone either. ([9499cde](https://github.com/Herbrant/TeXoria/commit/9499cde))
+
+**Full changelog**: [v0.9.0...v0.9.1](https://github.com/Herbrant/TeXoria/compare/v0.9.0...v0.9.1)
+
 ## [0.9.0] - 2026-11-30
 
 ### Added
