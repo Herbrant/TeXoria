@@ -33,13 +33,19 @@ impl Workspace {
                                 .text_color(theme.muted_foreground),
                         )
                         .child(
-                            v_flex().child(div().text_sm().child(name)).child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(dir),
-                            ),
+                            // The column must be able to shrink below its text's width, or
+                            // `truncate` cuts nothing and a long path leaves the row.
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_sm().truncate().child(name))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .truncate()
+                                        .child(dir),
+                                ),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_path(p.clone(), window, cx)
