@@ -289,8 +289,10 @@ texoria ─┬─ tex-compile ── tex-log
     through `AgentPanelEvent::Request` so the buffers are saved first; the workspace adds the
     open file and the selection to chat messages. The review is a `DiffSource::Agent` diff tab
     (no repository) with per-file undo. Once the panel was shown, a session is opened outside of
-    a turn (`warm`) so that its ACP config options (model, effort: `agent_panel/options.rs`)
-    can be chosen before the first message; the non-mode choices are kept per agent in
+    a turn (`warm`) so that its ACP config options can be chosen before the first message,
+    under the message box (`agent_panel/options.rs`: only the mode, model, thought level and
+    model config categories, labelled with their name but for the mode and the model; Claude
+    Code's uncategorized agent persona is left alone); the non-mode choices are kept per agent in
     `Settings::agent_choices` and applied to new sessions. Each user message keeps the
     checkpoint of its turn (`Checkpoint::take_after` shares unchanged files with the previous
     one): going back to it (`AgentOp::Rewind`) restores the files, truncates the chat and

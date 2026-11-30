@@ -47,14 +47,17 @@ and with the selected text if there is a selection. The panel shows the agent's 
 writes it, the files it reads and changes, the commands it runs and its plan. When it needs your
 permission (to run a command, say), it asks in the chat with the choices it offers.
 
-Agents work in a mode of their own (Claude Code: *Manual*, *Accept edits*, *Plan*, …): the
-menu next to the agent's name changes it, when the agent has modes. **New chat** starts over.
-
 The agent starts as soon as the panel is shown, so that its options are there before your first
-message: the menus under the message box choose the model and how hard it thinks (*Effort*,
-*Reasoning Effort*, …), when the agent offers them (Claude Code and Codex do). TeXoria remembers
-your choice for each agent and makes it again in its next chats; the mode is never chosen again
-on its own.
+message, in the menus under the message box (when the agent offers them; Claude Code and Codex
+do):
+
+- its mode, what it may do without asking (Claude Code: *Manual*, *Accept edits*, *Plan*, …);
+- the model;
+- how hard it thinks (*Effort*, *Reasoning Effort*, …) and other settings of the model, such
+  as Claude Code's *Fast mode*.
+
+TeXoria remembers the model and its settings for each agent and chooses them again in its next
+chats; the mode is never chosen again on its own. **New chat** starts over.
 
 Hover over one of your messages to copy it, or to edit it (✎): going back to a message puts the
 project's files back as they were before you sent it, removes it and what followed from the

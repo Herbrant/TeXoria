@@ -47,32 +47,40 @@ pub(super) fn select(
     Some((&s.current_value, choices))
 }
 
-/// Whether the option is how the agent works (what it may do without asking): shown in the
-/// header, like the modes, and never chosen again on its own in a new session.
+/// Whether the option is how the agent works (what it may do without asking): never chosen
+/// again on its own in a new session.
 pub(super) fn is_mode(o: &acp::SessionConfigOption) -> bool {
     matches!(o.category, Some(acp::SessionConfigOptionCategory::Mode))
 }
 
-/// The order of the composer's pickers: the model first, whose choice may change the others.
-fn rank(o: &acp::SessionConfigOption) -> u8 {
-    match o.category {
-        Some(acp::SessionConfigOptionCategory::Model) => 0,
-        Some(acp::SessionConfigOptionCategory::ThoughtLevel) => 1,
-        Some(acp::SessionConfigOptionCategory::ModelConfig) => 2,
-        _ => 3,
+/// The order of the pickers under the message box, for the options TeXoria shows: the mode,
+/// then the model, whose choice may change the others. Others (Claude Code's agent persona,
+/// say, which lists the user's own subagents) are left as the agent has them.
+fn rank(o: &acp::SessionConfigOption) -> Option<u8> {
+    match o.category.as_ref()? {
+        acp::SessionConfigOptionCategory::Mode => Some(0),
+        acp::SessionConfigOptionCategory::Model => Some(1),
+        acp::SessionConfigOptionCategory::ThoughtLevel => Some(2),
+        acp::SessionConfigOptionCategory::ModelConfig => Some(3),
+        _ => None,
     }
 }
 
-/// The options shown under the message box (all but the mode), in order.
-pub(super) fn composer_options(
+/// The options shown under the message box, in order.
+pub(super) fn shown_options(
     options: &[acp::SessionConfigOption],
 ) -> Vec<&acp::SessionConfigOption> {
     let mut shown: Vec<_> = options
         .iter()
-        .filter(|o| !is_mode(o) && select(o).is_some_and(|(_, cs)| cs.len() > 1))
+        .filter(|o| rank(o).is_some() && select(o).is_some_and(|(_, cs)| cs.len() > 1))
         .collect();
     shown.sort_by_key(|o| rank(o));
     shown
+}
+
+/// Whether a choice of `o` is kept for the agent's next sessions: shown, and not the mode.
+pub(super) fn is_remembered(o: &acp::SessionConfigOption) -> bool {
+    rank(o).is_some() && !is_mode(o)
 }
 
 /// The remembered choices to apply to a new session, in the order to apply them.
@@ -84,7 +92,11 @@ pub(super) fn remembered_order(
         .iter()
         .filter_map(|(config, value)| {
             let o = options.iter().find(|o| o.id.to_string() == *config)?;
-            Some((rank(o), config.clone(), value.clone()))
+            Some((
+                rank(o).filter(|_| is_remembered(o))?,
+                config.clone(),
+                value.clone(),
+            ))
         })
         .collect();
     out.sort();
@@ -96,7 +108,7 @@ pub(super) fn remembered_order(
 pub(super) fn applies(options: &[acp::SessionConfigOption], config: &str, value: &str) -> bool {
     options
         .iter()
-        .find(|o| o.id.to_string() == config && !is_mode(o))
+        .find(|o| o.id.to_string() == config && is_remembered(o))
         .and_then(select)
         .is_some_and(|(current, choices)| {
             current.to_string() != value && choices.iter().any(|c| c.value.to_string() == value)
@@ -114,11 +126,18 @@ pub(super) fn picker(
     disabled: bool,
 ) -> Option<AnyElement> {
     let (current, choices) = select(o)?;
-    let label = choices
+    let value = choices
         .iter()
         .find(|c| c.value == current)
         .map(|c| c.name.to_string())
         .unwrap_or_else(|| current.to_string());
+    // A mode or a model says what it is; "High" or "Off" alone would not.
+    let label = match o.category {
+        Some(acp::SessionConfigOptionCategory::Mode | acp::SessionConfigOptionCategory::Model) => {
+            value
+        }
+        _ => format!("{}: {value}", o.name),
+    };
     let items: Vec<(Option<String>, String, String, bool)> = choices
         .iter()
         .map(|c| {
@@ -193,21 +212,24 @@ mod tests {
                 { "group": "a", "name": "Fast", "options": [{ "value": "m1", "name": "One" }] },
                 { "group": "b", "name": "Smart", "options": [{ "value": "m2", "name": "Two" }] },
               ] },
-            { "id": "only", "name": "Only", "type": "select", "currentValue": "x",
-              "options": [{ "value": "x", "name": "X" }] },
+            { "id": "only", "name": "Only", "category": "model_config", "type": "select",
+              "currentValue": "x", "options": [{ "value": "x", "name": "X" }] },
+            { "id": "agent", "name": "Agent", "type": "select", "currentValue": "default",
+              "options": [{ "value": "default", "name": "Default" },
+                          { "value": "web-fetch", "name": "web-fetch" }] },
         ]))
         .unwrap()
     }
 
     #[test]
-    fn the_model_comes_first_and_the_mode_apart() {
+    fn the_mode_and_the_model_come_first() {
         let options = options();
-        let shown: Vec<String> = composer_options(&options)
+        let shown: Vec<String> = shown_options(&options)
             .iter()
             .map(|o| o.id.to_string())
             .collect();
-        // A select with one value has nothing to choose.
-        assert_eq!(shown, ["model", "effort"]);
+        // A select with one value has nothing to choose, nor one of an unknown kind.
+        assert_eq!(shown, ["mode", "model", "effort"]);
         let (current, choices) = select(&options[2]).unwrap();
         assert_eq!(current.to_string(), "m1");
         let groups: Vec<_> = choices.iter().map(|c| (c.group, c.name)).collect();
@@ -223,13 +245,14 @@ mod tests {
             ("model", "m2"),
             ("gone", "x"),
             ("mode", "full"),
+            ("agent", "web-fetch"),
         ]
         .into_iter()
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect();
         let order = remembered_order(&options, &remembered);
         let ids: Vec<&str> = order.iter().map(|(c, _)| c.as_str()).collect();
-        assert_eq!(ids, ["model", "effort", "mode"]);
+        assert_eq!(ids, ["model", "effort"]);
         assert!(applies(&options, "model", "m2"));
         assert!(applies(&options, "effort", "high"));
         // Already chosen, no longer offered, or a mode: left alone.
@@ -237,5 +260,6 @@ mod tests {
         assert!(!applies(&options, "model", "m9"));
         assert!(!applies(&options, "gone", "x"));
         assert!(!applies(&options, "mode", "full"));
+        assert!(!applies(&options, "agent", "web-fetch"));
     }
 }

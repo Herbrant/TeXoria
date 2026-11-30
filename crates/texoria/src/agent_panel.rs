@@ -37,6 +37,8 @@ use crate::ui;
 
 /// How long a starting agent may take to answer (`npx` may download it).
 const START_TIMEOUT: Duration = Duration::from_secs(180);
+/// What the mode picker is for.
+const MODE_TOOLTIP: &str = "How the agent works: what it may do without asking";
 /// Tool output shown under a tool call, at most.
 const DETAIL_CHARS: usize = 1500;
 
@@ -1372,10 +1374,8 @@ impl AgentPanel {
         let Some((agent, s)) = self.live_session() else {
             return;
         };
-        let remember = !s
-            .config_options
-            .iter()
-            .any(|o| o.id.to_string() == config && options::is_mode(o));
+        let remember = (s.config_options.iter())
+            .any(|o| o.id.to_string() == config && options::is_remembered(o));
         let (agent, session) = (agent.clone(), s.id.clone());
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
@@ -1453,49 +1453,6 @@ impl AgentPanel {
                         }),
                     )
             });
-        // The mode as an option, if the agent offers it so; else its modes.
-        let mode_option = self.live_session().and_then(|(_, s)| {
-            let o = s.config_options.iter().find(|o| options::is_mode(o))?;
-            options::picker(
-                "agent-mode",
-                o,
-                cx.entity().downgrade(),
-                Some("How the agent works: what it may do without asking"),
-                false,
-                false,
-            )
-        });
-        let modes = self
-            .live_session()
-            .and_then(|(_, s)| s.modes.clone())
-            .filter(|m| m.available_modes.len() > 1 && mode_option.is_none());
-        let mode_picker = modes.map(|m| {
-            let current = m
-                .available_modes
-                .iter()
-                .find(|x| x.id == m.current_mode_id)
-                .map(|x| x.name.clone())
-                .unwrap_or_else(|| m.current_mode_id.to_string());
-            let weak = cx.entity().downgrade();
-            Button::new("agent-mode")
-                .ghost()
-                .label(current)
-                .tooltip("How the agent works: what it may do without asking")
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                    for mode in &m.available_modes {
-                        let (weak, id) = (weak.clone(), mode.id.clone());
-                        menu = menu.item(
-                            PopupMenuItem::new(mode.name.clone())
-                                .checked(mode.id == m.current_mode_id)
-                                .on_click(move |_, _, cx| {
-                                    let id = id.clone();
-                                    weak.update(cx, |this, cx| this.set_mode(id, cx)).ok();
-                                }),
-                        );
-                    }
-                    menu
-                })
-        });
         h_flex()
             .px_2()
             .pt_2()
@@ -1504,8 +1461,6 @@ impl AgentPanel {
             .border_b_1()
             .border_color(theme.sidebar_border)
             .child(div().flex_1().min_w_0().child(picker))
-            .children(mode_option)
-            .children(mode_picker)
             .child(
                 ui::icon_button("agent-new-chat", Glyph::NewChat, "New chat")
                     .disabled(self.running || self.entries.is_empty())
@@ -2030,21 +1985,72 @@ impl AgentPanel {
         )
     }
 
+    /// The agent's modes, for agents that do not offer the mode as an option.
+    fn render_modes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let modes = self
+            .live_session()
+            .and_then(|(_, s)| s.modes.clone())
+            .filter(|m| m.available_modes.len() > 1);
+        modes.map(|m| {
+            let current = m
+                .available_modes
+                .iter()
+                .find(|x| x.id == m.current_mode_id)
+                .map(|x| x.name.clone())
+                .unwrap_or_else(|| m.current_mode_id.to_string());
+            let weak = cx.entity().downgrade();
+            Button::new("agent-mode")
+                .ghost()
+                .small()
+                .label(current)
+                .tooltip(MODE_TOOLTIP)
+                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _, _| {
+                    for mode in &m.available_modes {
+                        let (weak, id) = (weak.clone(), mode.id.clone());
+                        menu = menu.item(
+                            PopupMenuItem::new(mode.name.clone())
+                                .checked(mode.id == m.current_mode_id)
+                                .on_click(move |_, _, cx| {
+                                    let id = id.clone();
+                                    weak.update(cx, |this, cx| this.set_mode(id, cx)).ok();
+                                }),
+                        );
+                    }
+                    menu
+                })
+                .into_any_element()
+        })
+    }
+
     fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let theme = cx.theme().clone();
         let enabled = self.allowed && self.current().is_some() && self.dir.is_some();
         let running = self.running;
         let weak = cx.entity().downgrade();
-        let pickers: Vec<AnyElement> = match self.live_session() {
-            Some((_, s)) => options::composer_options(&s.config_options)
+        // The mode first (the agent's modes, unless it offers the mode as an option), then
+        // the model and what goes with it. The mode may change during a turn.
+        let mut pickers: Vec<AnyElement> = Vec::new();
+        if let Some((_, s)) = self.live_session() {
+            if !s.config_options.iter().any(options::is_mode) {
+                pickers.extend(self.render_modes(cx));
+            }
+            for (i, o) in options::shown_options(&s.config_options)
                 .into_iter()
                 .enumerate()
-                .filter_map(|(i, o)| {
-                    options::picker(("agent-option", i), o, weak.clone(), None, true, running)
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+            {
+                let mode = options::is_mode(o);
+                let tooltip = mode.then_some(MODE_TOOLTIP);
+                let disabled = running && !mode;
+                pickers.extend(options::picker(
+                    ("agent-option", i),
+                    o,
+                    weak.clone(),
+                    tooltip,
+                    true,
+                    disabled,
+                ));
+            }
+        }
         v_flex()
             .p_2()
             .gap_1p5()

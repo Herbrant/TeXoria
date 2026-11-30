@@ -902,11 +902,11 @@ fn the_model_and_effort_are_chosen_before_the_first_message_and_remembered(
     assert_eq!(chat.fake.requests("session/new").len(), 1);
     let shown = chat.read(cx, |a, _| {
         let (_, s) = a.live_session().unwrap();
-        (options::composer_options(&s.config_options).iter())
+        (options::shown_options(&s.config_options).iter())
             .map(|o| o.id.to_string())
             .collect::<Vec<_>>()
     });
-    assert_eq!(shown, ["model", "effort"]);
+    assert_eq!(shown, ["mode", "model", "effort"]);
     chat.draw(cx);
 
     chat.update(cx, |a, cx| {
