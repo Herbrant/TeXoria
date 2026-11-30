@@ -157,15 +157,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.buffers[ix].editor.clone().update(cx, |state, cx| {
-            let cursor = state.cursor_position();
-            state.set_value(text.clone(), window, cx);
-            state.set_cursor_position(cursor, window, cx);
-        });
+        // An edit the user can undo (an agent's, a pull's), not `set_value`, which would
+        // clear the history. Its change event comes after this: with `saved` and
+        // `last_len` already set, the buffer is found clean and nothing was typed.
         let b = &mut self.buffers[ix];
         b.last_len = text.len();
         b.saved = text;
-        // `set_value` emits no change event.
+        let editor = b.editor.clone();
+        super::replace_text(&editor, &self.buffers[ix].saved, window, cx);
         self.spellcheck(ix, Duration::ZERO, cx);
         self.grammar_check(ix, Duration::ZERO, cx);
     }

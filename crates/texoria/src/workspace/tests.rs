@@ -743,3 +743,31 @@ fn no_diff_without_a_trusted_repository(cx: &mut TestAppContext) {
     });
     workspace.read_with(cx, |ws, _| assert!(ws.diff.is_none() && !ws.diff_active));
 }
+
+#[test]
+fn changed_span_leaves_out_what_both_texts_share() {
+    let span = |old: &str, new: &str| changed_span(old, new);
+    assert_eq!(span("abc", "abc"), (3..3, 3..3));
+    assert_eq!(span("ac", "abc"), (1..1, 1..2));
+    assert_eq!(span("abc", "ac"), (1..2, 1..1));
+    assert_eq!(span("a b c", "a x c"), (2..3, 2..3));
+    assert_eq!(span("", "new"), (0..0, 0..3));
+    assert_eq!(span("old", ""), (0..3, 0..0));
+    // The suffix never overlaps the prefix.
+    assert_eq!(span("aaa", "aaaa"), (3..3, 3..4));
+    assert_eq!(span("aaaa", "aa"), (2..4, 2..2));
+    // "é" and "è" share their first byte, "é" and "á" their last: whole characters only.
+    assert_eq!(span("é", "è"), (0..2, 0..2));
+    assert_eq!(span("xéy", "xáy"), (1..3, 1..3));
+}
+
+proptest::proptest! {
+    #[test]
+    fn changed_span_rebuilds_the_new_text(old in "[aé\n€x]{0,12}", new in "[aé\n€x]{0,12}") {
+        let (o, n) = changed_span(&old, &new);
+        proptest::prop_assert!(o.start == n.start && o.start <= o.end && n.start <= n.end);
+        proptest::prop_assert_eq!(old.len() - o.end, new.len() - n.end);
+        let rebuilt = format!("{}{}{}", &old[..o.start], &new[n.clone()], &old[o.end..]);
+        proptest::prop_assert_eq!(rebuilt, new);
+    }
+}

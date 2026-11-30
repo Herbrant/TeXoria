@@ -62,8 +62,8 @@ Shortcuts are written for macOS: elsewhere, use Ctrl instead of ⌘ (see
 - **Editor**: one tab per open file. When they do not fit, swipe or scroll over the tabs; the
   bar always shows the active tab, so a file you open is in view at its right end. Close a tab
   with its × button, a middle click or ⌘W; its edits are saved first. The last open tab stays.
-  Files changed by another program are reloaded when you come back to TeXoria; if one had
-  unsaved edits, TeXoria asks whether to keep them or load the file from disk, and never saves
+  Files changed by another program are reloaded when you come back to TeXoria (⌘Z undoes the
+  change in the editor, like an edit of yours); if one had unsaved edits, TeXoria asks whether to keep them or load the file from disk, and never saves
   over the other changes before you choose.
 - **PDF preview**: updated as you type (see [Build and preview](preview.md)).
 - **Status bar**: the Git branch, the [word count](writing.md#word-count), the

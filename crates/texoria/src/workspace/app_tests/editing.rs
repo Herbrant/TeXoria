@@ -468,6 +468,37 @@ fn unsaved_edits_never_overwrite_a_file_changed_on_disk(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_change_reloaded_from_disk_can_be_undone(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::{Redo, Undo};
+    let app = Open::sample(cx, quiet());
+    let main = app.path("main.tex");
+    let dirty = |cx: &mut TestAppContext| app.read(cx, |ws, _| ws.buffers[0].dirty);
+    let original = app.text(cx, &main);
+
+    // Typed and saved, then changed on disk (by an agent, a pull, another editor).
+    app.type_at(cx, &main, 0, "% mine\n");
+    app.dispatch(cx, crate::Save);
+    let typed = app.text(cx, &main);
+    let theirs = typed.replace("\\begin{document}", "% theirs\n\\begin{document}");
+    std::fs::write(&main, &theirs).unwrap();
+    app.update(cx, |ws, window, cx| ws.reload_from_disk(window, cx));
+    cx.run_until_parked();
+    assert_eq!(app.text(cx, &main), theirs);
+    assert!(!dirty(cx));
+
+    // Undone like an edit, and what was typed before it is still in the history.
+    app.dispatch(cx, Undo);
+    assert_eq!(app.text(cx, &main), typed);
+    assert!(dirty(cx));
+    app.dispatch(cx, Undo);
+    assert_eq!(app.text(cx, &main), original);
+    app.dispatch(cx, Redo);
+    app.dispatch(cx, Redo);
+    assert_eq!(app.text(cx, &main), theirs);
+    assert!(!dirty(cx));
+}
+
+#[gpui::test]
 fn outline_groups_start_collapsed(cx: &mut TestAppContext) {
     let settings = tempfile::tempdir().unwrap();
     let app = Open::sample(cx, saved_in(settings.path()));

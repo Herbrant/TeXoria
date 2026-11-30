@@ -500,19 +500,52 @@ impl Focusable for Workspace {
     }
 }
 
-/// Replace a buffer's text with its formatted version as one undoable edit,
-/// keeping the cursor on the same line.
-fn apply_format(editor: &Entity<EditorState>, new: String, window: &mut Window, cx: &mut App) {
+/// Replace a buffer's text with `new` as one undoable edit (unlike `set_value`, which
+/// clears the history), keeping the cursor on the same line. Only the part that changed is
+/// replaced, so the rest of the editor (folds, scroll) stays as it was. Emits a change.
+fn replace_text(editor: &Entity<EditorState>, new: &str, window: &mut Window, cx: &mut App) {
     editor.update(cx, |state, cx| {
-        if *state.text() == new {
+        let old = state.text().to_string();
+        if old == new {
             return;
         }
+        let (old_span, new_span) = changed_span(&old, new);
         let cursor = state.cursor_position();
-        let len = state.text().len();
-        state.set_selected_range(0..len, cx);
-        state.replace(new, window, cx);
+        state.set_selected_range(old_span, cx);
+        state.replace(&new[new_span], window, cx);
         state.set_cursor_position(cursor, window, cx);
     });
+}
+
+/// Where `old` and `new` differ: the range of `old` that `new`'s range replaces, once their
+/// common start and end are left out. Both ends are character boundaries of both texts.
+fn changed_span(old: &str, new: &str) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+    let boundary = |i: usize| old.is_char_boundary(i) && new.is_char_boundary(i);
+    let mut start = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !boundary(start) {
+        start -= 1;
+    }
+    let max_suffix = old.len().min(new.len()) - start;
+    let mut suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !(old.is_char_boundary(old.len() - suffix) && new.is_char_boundary(new.len() - suffix)) {
+        suffix -= 1;
+    }
+    (start..old.len() - suffix, start..new.len() - suffix)
+}
+
+/// Replace a buffer's text with its formatted version as one undoable edit.
+fn apply_format(editor: &Entity<EditorState>, new: String, window: &mut Window, cx: &mut App) {
+    replace_text(editor, &new, window, cx);
 }
 
 /// A BGRA bitmap as a base64 PNG.

@@ -93,6 +93,9 @@ stop the agent. When it is done, the panel shows how many files changed:
 - **Undo** puts every file back as it was before the agent's turn, new files included.
 - **Keep** accepts them.
 
+In the editor, each change the agent made to an open file is also one step of its history:
+⌘Z (Ctrl+Z) undoes it like an edit of yours, even after Keep.
+
 The next message keeps the changes of the previous turn (going back to an earlier message
 puts back those of all the turns since). Undo only covers the project folder
 (not `.git` or `.texoria`), and files larger than 8 MB cannot be put back. If the agent changes
