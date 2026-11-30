@@ -85,7 +85,9 @@ impl Workspace {
                 self.reload_from_disk(window, cx);
             }
             // The files are reloaded once put back (the end of `Busy`).
-            AgentOp::Rewind(ix) => self.agent.update(cx, |a, cx| a.rewind(ix, window, cx)),
+            AgentOp::Rewind { ix, restore } => self
+                .agent
+                .update(cx, |a, cx| a.rewind(ix, restore, window, cx)),
         }
     }
 

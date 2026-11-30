@@ -98,6 +98,41 @@ pub fn prompt_text(
     );
 }
 
+/// Ask to choose between two ways of going on, or neither (Cancel): `danger` is the one that
+/// cannot be undone, `ok` (the default, Enter) the other. Each button runs its callback.
+pub fn choose(
+    window: &mut Window,
+    cx: &mut App,
+    title: SharedString,
+    description: SharedString,
+    danger: (&'static str, impl Fn(&mut App) + 'static),
+    ok: (&'static str, impl Fn(&mut App) + 'static),
+) {
+    let (danger_label, on_danger) = (danger.0, Rc::new(danger.1));
+    let (ok_label, on_ok) = (ok.0, Rc::new(ok.1));
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (on_danger, on_ok) = (on_danger.clone(), on_ok.clone());
+        alert
+            .title(title.clone())
+            .description(description.clone())
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.outline().label("Cancel")))
+                    .child(Button::new("danger").danger().label(danger_label).on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            on_danger(cx);
+                        },
+                    ))
+                    .child(DialogAction::new().child(Button::new("ok").primary().label(ok_label))),
+            )
+            .on_ok(move |_, _, cx| {
+                on_ok(cx);
+                true
+            })
+    });
+}
+
 /// Ask whether to do what cannot be undone: `ok` (a danger button) runs `on_ok`.
 pub fn confirm_danger(
     window: &mut Window,

@@ -988,7 +988,10 @@ fn going_back_to_a_message_puts_the_files_back_and_starts_over(cx: &mut TestAppC
     };
     let rewind = |chat: &Chat, cx: &mut TestAppContext, ix: usize| {
         chat.update(cx, |_, cx| {
-            cx.emit(AgentPanelEvent::Request(AgentOp::Rewind(ix)))
+            cx.emit(AgentPanelEvent::Request(AgentOp::Rewind {
+                ix,
+                restore: true,
+            }))
         });
         chat.wait_turn(cx);
     };
@@ -1031,4 +1034,64 @@ fn going_back_to_a_message_puts_the_files_back_and_starts_over(cx: &mut TestAppC
         !last.contains("continues an earlier conversation"),
         "{last}"
     );
+}
+
+#[gpui::test]
+fn going_back_to_a_message_can_keep_the_files(cx: &mut TestAppContext) {
+    let Some(chat) = Chat::new(cx, |_| on_prompt(vec![says("Done.")])) else {
+        return;
+    };
+    let main = chat.dir.join("main.tex");
+    let added = chat.dir.join("added.tex");
+    let before = std::fs::read_to_string(&main).unwrap();
+    chat.send(cx, "First");
+    chat.wait_turn(cx);
+    std::fs::write(&main, "One.\n").unwrap();
+    chat.send(cx, "Second");
+    chat.wait_turn(cx);
+    std::fs::write(&main, "Two.\n").unwrap();
+    std::fs::write(&added, "New.\n").unwrap();
+    chat.draw(cx);
+
+    // Asked from the message's button; dismissing the question changes nothing.
+    let ask = |chat: &Chat, cx: &mut TestAppContext, ix: usize| {
+        cx.update_window(chat.window.into(), |_, window, cx| {
+            chat.panel
+                .update(cx, |a, cx| a.confirm_rewind(ix, window, cx))
+        })
+        .unwrap();
+        assert!(testing::has_dialog(cx, chat.window));
+    };
+    ask(&chat, cx, 2);
+    cx.update_window(chat.window.into(), |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx)
+    })
+    .unwrap();
+    assert_eq!(chat.transcript(cx).len(), 4);
+
+    // The default choice keeps the files as they are.
+    ask(&chat, cx, 2);
+    testing::confirm(cx, chat.window);
+    chat.wait_turn(cx);
+    assert!(!testing::has_dialog(cx, chat.window));
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "Two.\n");
+    assert_eq!(std::fs::read_to_string(&added).unwrap(), "New.\n");
+    assert_eq!(chat.transcript(cx), ["user: First", "agent: Done."]);
+    assert_eq!(
+        chat.read(cx, |a, cx| a.composer.read(cx).value().to_string()),
+        "Second"
+    );
+    assert_eq!(chat.fake.requests("session/new").len(), 2);
+
+    // The earlier messages can still restore them.
+    chat.update(cx, |_, cx| {
+        cx.emit(AgentPanelEvent::Request(AgentOp::Rewind {
+            ix: 0,
+            restore: true,
+        }))
+    });
+    chat.wait_turn(cx);
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), before);
+    assert!(!added.exists());
+    assert!(chat.transcript(cx).is_empty());
 }

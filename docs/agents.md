@@ -59,10 +59,12 @@ do):
 TeXoria remembers the model and its settings for each agent and chooses them again in its next
 chats; the mode is never chosen again on its own. **New chat** starts over.
 
-Hover over one of your messages to copy it, or to edit it (✎): going back to a message puts the
-project's files back as they were before you sent it, removes it and what followed from the
-chat, and gives its text back to the message box. Agents cannot forget part of a conversation,
-so the agent continues in a new session, which is told what was said before that message.
+Hover over one of your messages to copy it, or to edit it (✎): going back to a message removes
+it and what followed from the chat, and gives its text back to the message box. TeXoria asks
+whether to **Keep Files** as they are now (the changes you kept stay) or to **Restore Files** as
+they were before you sent it (the changes made since, the agent's and yours, are lost). Agents
+cannot forget part of a conversation, so the agent continues in a new session, which is told
+what was said before that message.
 
 ## Quick edits
 
@@ -97,7 +99,7 @@ In the editor, each change the agent made to an open file is also one step of it
 ⌘Z (Ctrl+Z) undoes it like an edit of yours, even after Keep.
 
 The next message keeps the changes of the previous turn (going back to an earlier message
-puts back those of all the turns since). Undo only covers the project folder
+can put back those of all the turns since). Undo only covers the project folder
 (not `.git` or `.texoria`), and files larger than 8 MB cannot be put back. If the agent changes
 Git's configuration or hooks, which can run programs, the chat says so: check them before using
 Git in the project.

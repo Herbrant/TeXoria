@@ -92,8 +92,12 @@ pub enum AgentOp {
     Send(Prompt),
     /// Put back the files (relative paths; all of them if `None`).
     Undo(Option<Vec<PathBuf>>),
-    /// Go back to the user's message at this index of the chat (the user confirmed).
-    Rewind(usize),
+    /// Go back to the user's message at index `ix` of the chat (the user confirmed), putting
+    /// the files back as they were before it if `restore`, else leaving them as they are.
+    Rewind {
+        ix: usize,
+        restore: bool,
+    },
 }
 
 pub enum AgentPanelEvent {
@@ -922,29 +926,58 @@ impl AgentPanel {
         if self.running {
             return;
         }
+        let Some(Entry::User { checkpoint, .. }) = self.entries.get(ix) else {
+            return;
+        };
         let weak = cx.entity().downgrade();
-        crate::dialogs::confirm_danger(
+        let go_back = move |restore: bool| {
+            let weak = weak.clone();
+            move |cx: &mut App| {
+                weak.update(cx, |_, cx| {
+                    cx.emit(AgentPanelEvent::Request(AgentOp::Rewind { ix, restore }))
+                })
+                .ok();
+            }
+        };
+        const CHAT: &str = "The messages after it are removed, and the agent continues in a new \
+                            session, told what was said before.";
+        if checkpoint.is_none() {
+            crate::dialogs::confirm_danger(
+                window,
+                cx,
+                "Go back to this message?".into(),
+                CHAT.into(),
+                "Go Back",
+                go_back(false),
+            );
+            return;
+        }
+        crate::dialogs::choose(
             window,
             cx,
             "Go back to this message?".into(),
-            "The project's files are put back as they were before it was sent, and the \
-             messages after it are removed. The agent continues in a new session, with what \
-             was said before."
-                .into(),
-            "Go Back",
-            move |cx| {
-                weak.update(cx, |_, cx| {
-                    cx.emit(AgentPanelEvent::Request(AgentOp::Rewind(ix)))
-                })
-                .ok();
-            },
+            format!(
+                "{CHAT} The project's files can stay as they are now, or be restored as they \
+                 were before this message was sent: the changes made since, the agent's and \
+                 yours, are then lost."
+            )
+            .into(),
+            ("Restore Files", go_back(true)),
+            ("Keep Files", go_back(false)),
         );
     }
 
     /// Go back to the user's message at `ix` (the buffers are saved): put the files back as
-    /// they were before it, remove it and what followed from the chat, give its text back to
-    /// the message box, and start a new session that is told the conversation before it.
-    pub fn rewind(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// they were before it if `restore`, remove it and what followed from the chat, give its
+    /// text back to the message box, and start a new session that is told the conversation
+    /// before it.
+    pub fn rewind(
+        &mut self,
+        ix: usize,
+        restore: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.running {
             return;
         }
@@ -980,7 +1013,7 @@ impl AgentPanel {
             c.set_value(text.clone(), window, cx);
             c.set_cursor_position(end, window, cx);
         });
-        let (Some(cp), Some(dir)) = (checkpoint, self.dir.clone()) else {
+        let (Some(cp), Some(dir), true) = (checkpoint, self.dir.clone(), restore) else {
             self.warm(cx);
             cx.notify();
             return;
