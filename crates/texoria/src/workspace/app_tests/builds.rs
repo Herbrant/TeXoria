@@ -129,6 +129,26 @@ fn a_build_call_is_answered_by_the_next_run(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn changes_pulled_in_are_built(cx: &mut TestAppContext) {
+    let Some(app) = built(cx, &["pdf"], |_| {}) else {
+        return;
+    };
+    // A file that is not open came in: no tab changes, the PDF must all the same.
+    std::fs::write(app.path("chapters/methods.tex"), "\\section{Pulled}\n").unwrap();
+    let git = app.read(cx, |ws, _| ws.git.clone());
+    app.update(cx, |ws, window, cx| {
+        ws.on_git_event(
+            &git,
+            &GitPanelEvent::WorktreeChanged { incoming: true },
+            window,
+            cx,
+        )
+    });
+    wait_runs(cx, &app, 2);
+    assert_eq!(app.tabs(cx), ["main.tex"]);
+}
+
+#[gpui::test]
 fn stopping_a_build_answers_the_calls_waiting_for_it(cx: &mut TestAppContext) {
     let Some(app) = built(cx, &["pdf"], |s| {
         // The first run waits on the second engine; the test swaps them below.

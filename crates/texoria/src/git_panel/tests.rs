@@ -268,7 +268,8 @@ fn finds_enclosing_repo() {
 enum Seen {
     Request(GitOp),
     OpenDiff,
-    WorktreeChanged,
+    /// With `incoming`.
+    WorktreeChanged(bool),
     StatusChanged,
     Trust,
 }
@@ -297,7 +298,7 @@ impl Panel {
                 seen.borrow_mut().push(match ev {
                     GitPanelEvent::Request(op) => Seen::Request(op.clone()),
                     GitPanelEvent::OpenDiff(_) => Seen::OpenDiff,
-                    GitPanelEvent::WorktreeChanged => Seen::WorktreeChanged,
+                    GitPanelEvent::WorktreeChanged { incoming } => Seen::WorktreeChanged(*incoming),
                     GitPanelEvent::StatusChanged => Seen::StatusChanged,
                     GitPanelEvent::Trust => Seen::Trust,
                 })
@@ -358,6 +359,14 @@ impl Panel {
 
     fn count(&self, f: impl Fn(&Seen) -> bool) -> usize {
         self.log.borrow().iter().filter(|s| f(s)).count()
+    }
+
+    /// Whether commits came in, as the last `WorktreeChanged` said.
+    fn incoming(&self) -> Option<bool> {
+        self.log.borrow().iter().rev().find_map(|s| match s {
+            Seen::WorktreeChanged(incoming) => Some(*incoming),
+            _ => None,
+        })
     }
 
     fn notifications(&self, cx: &mut TestAppContext) -> usize {
@@ -619,12 +628,15 @@ fn stages_commits_and_discards(cx: &mut TestAppContext) {
         (&tracked[..], &untracked[..]),
         (&["main.tex".to_string()][..], &["b.tex".to_string()][..])
     );
-    let changed = p.count(|e| matches!(e, Seen::WorktreeChanged));
+    let changed = p.count(|e| matches!(e, Seen::WorktreeChanged(_)));
     p.execute(cx, op);
     assert_eq!(read(&dir, "main.tex"), "changed\n");
     assert!(!dir.join("b.tex").exists());
     assert!(p.read(cx, |g, _| g.status().is_clean()));
-    assert_eq!(p.count(|e| matches!(e, Seen::WorktreeChanged)), changed + 1);
+    assert_eq!(
+        p.count(|e| matches!(e, Seen::WorktreeChanged(_))),
+        changed + 1
+    );
 }
 
 #[gpui::test]
@@ -700,7 +712,10 @@ fn pulls_and_pushes(cx: &mut TestAppContext) {
     };
     p.execute(cx, op);
     assert_eq!(read(&dir, "intro.tex"), "intro\n");
-    assert!(p.count(|e| matches!(e, Seen::WorktreeChanged)) >= 1);
+    assert_eq!(p.incoming(), Some(true));
+    // Nothing more to pull.
+    p.execute(cx, GitOp::Pull);
+    assert_eq!(p.incoming(), Some(false));
 
     std::fs::write(dir.join("main.tex"), "mine\n").unwrap();
     s.run(&dir, &["commit", "--quiet", "-am", "mine"]);
@@ -722,8 +737,8 @@ fn pulls_and_pushes(cx: &mut TestAppContext) {
         p.read(cx, |g, _| g.status().upstream.clone()).as_deref(),
         Some("origin/draft")
     );
-    // Pull, Push, Push: one notification each.
-    assert_eq!(p.notifications(cx), 3);
+    // Pull, Pull, Push, Push: one notification each.
+    assert_eq!(p.notifications(cx), 4);
 }
 
 #[gpui::test]
@@ -825,6 +840,7 @@ fn syncs_what_was_reviewed(cx: &mut TestAppContext) {
     p.execute(cx, sync(&review, None));
     assert_eq!(p.notifications(cx), 2);
     assert_eq!(read(&dir, "intro.tex"), "intro\n");
+    assert_eq!(p.incoming(), Some(true));
     assert_eq!(s.run(&bare, &["log", "-1", "--format=%s"]), SYNC_MESSAGE);
     p.read(cx, |g, _| {
         assert!(g.status().is_clean());
@@ -839,6 +855,8 @@ fn syncs_what_was_reviewed(cx: &mut TestAppContext) {
     });
     p.execute(cx, sync(&SyncReview::default(), Some("Typed")));
     assert_eq!(s.run(&bare, &["log", "-1", "--format=%s"]), "Typed");
+    // Only pushed: nothing came in.
+    assert_eq!(p.incoming(), Some(false));
     assert_eq!(
         p.read(cx, |g, cx| g.message.read(cx).value().to_string()),
         ""

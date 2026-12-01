@@ -179,7 +179,9 @@ impl Workspace {
     /// Pick up files changed on disk behind our back (git checkout, pull,
     /// another editor). Tabs of deleted files close. For a buffer with unsaved edits
     /// the user chooses which version to keep.
-    pub(super) fn reload_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Reload the clean buffers whose file changed, close those of deleted files; whether
+    /// any changed (then the project is re-indexed and built).
+    pub(super) fn reload_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         let mut conflicts = false;
         let mut ix = 0;
@@ -222,6 +224,7 @@ impl Workspace {
             self.apply_diagnostics(cx);
             self.build(cx);
         }
+        changed
     }
 
     /// ⌘S: format the active file first if asked to, then save everything.

@@ -198,11 +198,12 @@ fn push_pull_and_conflicts() {
     assert_eq!(a.status().unwrap().operation, Operation::None);
     a.push(&a.status().unwrap(), &cancel).unwrap();
 
-    b.pull(true, &cancel).unwrap();
+    assert!(b.pull(true, &cancel).unwrap(), "commits came in");
     assert_eq!(
         std::fs::read_to_string(b.abs_path("main.tex")).unwrap(),
         "one\nTWO from both\nthree\n"
     );
+    assert!(!b.pull(true, &cancel).unwrap(), "already up to date");
 }
 
 #[test]
@@ -286,6 +287,11 @@ fn sync_commits_rebases_and_pushes() {
     commit_all(&b, "by hand");
     let done = b.sync("Sync", &cancel).unwrap();
     assert!(!done.committed && !done.pulled && done.pushed);
+
+    // Commits an earlier fetch brought are pulled in by the sync.
+    a.fetch(&cancel).unwrap();
+    let done = a.sync("Sync", &cancel).unwrap();
+    assert!(!done.committed && done.pulled && !done.pushed);
 }
 
 #[test]

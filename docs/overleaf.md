@@ -44,7 +44,9 @@ Edit as usual, with or without a connection. *Sync* in the Source Control panel 
 3. pushes the result.
 
 You can also commit with your own messages and Sync afterwards. When files would be added to or
-deleted from the Overleaf project, Sync lists them and asks first.
+deleted from the Overleaf project, Sync lists them and asks first. When your collaborators'
+changes come in, the open tabs follow them and the document is built again, so the PDF shows
+them too.
 
 LaTeX build files (`*.aux`, `*.log`, …), system and editor files (`.DS_Store`, `*~`, …) and
 package caches (`_minted-*`) never reach your collaborators: TeXoria keeps them out through the

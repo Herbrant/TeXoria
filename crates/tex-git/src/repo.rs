@@ -62,6 +62,7 @@ pub struct CommitOptions {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SyncOutcome {
     pub committed: bool,
+    /// Commits came in from the upstream.
     pub pulled: bool,
     pub pushed: bool,
 }
@@ -495,10 +496,13 @@ impl Repo {
             .map(drop)
     }
 
-    pub fn pull(&self, rebase: bool, cancel: &Cancel) -> Result<()> {
+    /// Pull the upstream into the current branch; whether commits came in
+    /// (`HEAD` moved), including those an earlier fetch brought.
+    pub fn pull(&self, rebase: bool, cancel: &Cancel) -> Result<bool> {
         let mode = if rebase { "--rebase" } else { "--no-rebase" };
-        self.run_network(["pull", "--no-edit", "--quiet", mode], cancel)
-            .map(drop)
+        let before = self.resolve("HEAD")?;
+        self.run_network(["pull", "--no-edit", "--quiet", mode], cancel)?;
+        Ok(self.resolve("HEAD")? != before)
     }
 
     /// Push the current branch, publishing it (and setting its upstream)
@@ -547,9 +551,8 @@ impl Repo {
             self.commit(message, CommitOptions::default())?;
             outcome.committed = true;
         }
-        let upstream = self.resolve("@{upstream}")?;
-        self.pull(true, cancel)?;
-        outcome.pulled = self.resolve("@{upstream}")? != upstream;
+        // After the commit above, only incoming commits move HEAD.
+        outcome.pulled = self.pull(true, cancel)?;
         if self.status()?.ahead > 0 {
             self.run_network(["push", "--quiet"], cancel)?;
             outcome.pushed = true;

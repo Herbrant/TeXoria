@@ -401,7 +401,12 @@ fn files_changed_on_disk_are_reloaded(cx: &mut TestAppContext) {
     // As when the window comes back to the front.
     let git = app.read(cx, |ws, _| ws.git.clone());
     app.update(cx, |ws, window, cx| {
-        ws.on_git_event(&git, &GitPanelEvent::WorktreeChanged, window, cx)
+        ws.on_git_event(
+            &git,
+            &GitPanelEvent::WorktreeChanged { incoming: false },
+            window,
+            cx,
+        )
     });
     cx.run_until_parked();
     // The clean file follows, the deleted one closes, the edited one is left alone.

@@ -692,7 +692,7 @@ fn diff_tabs(cx: &mut TestAppContext) {
     });
     // A new status re-reads it; the side-by-side choice is remembered.
     git_event(cx, GitPanelEvent::StatusChanged);
-    git_event(cx, GitPanelEvent::WorktreeChanged);
+    git_event(cx, GitPanelEvent::WorktreeChanged { incoming: false });
     diff_event(cx, DiffViewEvent::SplitChanged(true));
     workspace.read_with(cx, |ws, _| assert!(ws.settings.diff_split));
     // Opening the file leaves the diff for the editor.

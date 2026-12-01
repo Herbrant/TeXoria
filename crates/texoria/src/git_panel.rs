@@ -176,8 +176,11 @@ pub enum GitPanelEvent {
     /// Run this once open buffers are saved.
     Request(GitOp),
     OpenDiff(DiffSource),
-    /// Files on disk may have changed.
-    WorktreeChanged,
+    /// Files on disk may have changed; `incoming` if commits came in from
+    /// the remote (the document must be built again).
+    WorktreeChanged {
+        incoming: bool,
+    },
     /// A fresh status is available.
     StatusChanged,
     /// The user asked to trust the project (or created its repository).
@@ -691,7 +694,9 @@ impl GitPanel {
         self.busy = None;
         self.cancel = None;
         if op.touches_worktree() {
-            cx.emit(GitPanelEvent::WorktreeChanged);
+            let incoming = matches!(result, Ok(Outcome::Pulled(true)))
+                || matches!(result, Ok(Outcome::Synced(done)) if done.pulled);
+            cx.emit(GitPanelEvent::WorktreeChanged { incoming });
         }
         if result.is_ok()
             && op.is_network()
@@ -722,9 +727,16 @@ impl GitPanel {
                 GitOp::Push => {
                     window.push_notification(Notification::success("Changes pushed"), cx)
                 }
-                GitOp::Pull => window.push_notification(Notification::success("Up to date"), cx),
                 _ => {}
             },
+            Ok(Outcome::Pulled(pulled)) => {
+                let note = if pulled {
+                    Notification::success("Changes pulled")
+                } else {
+                    Notification::info("Already up to date")
+                };
+                window.push_notification(note, cx);
+            }
             Ok(Outcome::Synced(done)) => {
                 if done.committed
                     && matches!(
@@ -1847,6 +1859,8 @@ struct OpContext {
 enum Outcome {
     Done,
     Initialized(Box<Repo>),
+    /// Whether commits came in.
+    Pulled(bool),
     Synced(SyncOutcome),
 }
 
@@ -1886,7 +1900,7 @@ fn run_op(op: GitOp, ctx: OpContext) -> tex_git::Result<Outcome> {
             repo.commit(&message, CommitOptions { amend, all: false })?;
         }
         GitOp::Fetch => repo.fetch(&ctx.cancel)?,
-        GitOp::Pull => repo.pull(ctx.rebase, &ctx.cancel)?,
+        GitOp::Pull => return Ok(Outcome::Pulled(repo.pull(ctx.rebase, &ctx.cancel)?)),
         GitOp::Push => repo.push(&ctx.status, &ctx.cancel)?,
         GitOp::Sync { message, review } => {
             // Files may have come or gone since the user looked.

@@ -30,8 +30,14 @@ impl Workspace {
                 }
             }
             GitPanelEvent::OpenDiff(source) => self.open_diff(source.clone(), window, cx),
-            GitPanelEvent::WorktreeChanged => {
-                self.reload_from_disk(window, cx);
+            GitPanelEvent::WorktreeChanged { incoming } => {
+                let rebuilt = self.reload_from_disk(window, cx);
+                // What came in may be in files that are not open: the PDF
+                // must show it all the same.
+                if *incoming && !rebuilt {
+                    self.reindex_all(cx);
+                    self.build(cx);
+                }
                 self.files.update(cx, |f, cx| f.refresh(cx));
                 if let Some(d) = &self.diff {
                     d.update(cx, |d, cx| d.reload(cx));

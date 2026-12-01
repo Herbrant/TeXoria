@@ -33,7 +33,8 @@ repository or for all of them.
 *Fetch*, *Pull* and *Push* are in the panel and in the *Git* menu. A branch without an upstream
 shows *Publish*, and a repository without a remote *Add Remote…*. Pull merges by default; turn
 on *Pull with rebase* in [Settings](settings.md#git) to rebase instead. A network operation stops
-after a timeout (2 minutes by default) and can be cancelled.
+after a timeout (2 minutes by default) and can be cancelled. When a pull brings in commits, the
+document is built again, so the PDF shows them even if they changed files that are not open.
 
 When a pull stops on conflicts, they are listed first and shown in the diff view; resolve them,
 then continue or abort the merge or rebase from the panel.
