@@ -95,9 +95,9 @@ dependencies = [
 
 [[package]]
 name = "cookie"
-version = "0.18.2"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87"
+checksum = "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
 dependencies = [
  "percent-encoding",
  "time",
@@ -831,9 +831,10 @@ dependencies = [
 
 [[package]]
 name = "synctex"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "flate2",
+ "tex-sys",
  "thiserror",
 ]
 
@@ -863,64 +864,66 @@ dependencies = [
 
 [[package]]
 name = "tex-cite"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "serde",
  "serde_json",
  "tex-project",
+ "tex-sys",
  "ureq",
 ]
 
 [[package]]
 name = "tex-complete"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "nucleo-matcher",
  "serde",
  "serde_json",
  "tex-project",
+ "tex-syntax",
 ]
 
 [[package]]
 name = "tex-git"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
- "libc",
  "log",
  "similar",
+ "tex-sys",
  "thiserror",
- "which",
 ]
 
 [[package]]
 name = "tex-log"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "tex-project"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "regex",
  "tex-syntax",
+ "tex-sys",
 ]
 
 [[package]]
 name = "tex-spell"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
  "log",
  "serde",
  "serde_json",
- "sha2",
  "spellbook",
  "tempfile",
  "tex-syntax",
+ "tex-sys",
  "tree-sitter",
  "ureq",
  "whatlang",
@@ -928,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "tex-syntax"
-version = "0.6.0"
+version = "0.10.0"
 dependencies = [
  "codebook-tree-sitter-latex",
  "tree-sitter",
@@ -936,8 +939,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tex-sys"
+version = "0.10.0"
+dependencies = [
+ "libc",
+ "sha2",
+ "which",
+]
+
+[[package]]
 name = "tex-vim"
-version = "0.6.0"
+version = "0.10.0"
 
 [[package]]
 name = "texoria-fuzz"
