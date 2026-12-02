@@ -19,6 +19,10 @@ use lsp_types::CodeAction;
 use serde_json::json;
 use tex_spell::grammar::{self, Problem, Server};
 
+mod launch;
+
+pub use launch::Launch;
+
 use crate::latex::HoverNote;
 use crate::spell::ReplaceMisspelling;
 use crate::underlines::{self, Notes};
@@ -60,16 +64,39 @@ pub struct Grammar {
     child: Option<Arc<Started>>,
 }
 
-/// A `languagetool-server` TeXoria started on `port`: stopped once no window holds it.
-struct Started {
+/// A LanguageTool server TeXoria started on `port`: stopped once no window holds it.
+pub struct Started {
     port: u16,
-    child: Child,
+    /// How it was started, for the messages.
+    command: String,
+    child: Mutex<Child>,
+    /// How the process exited, once it did (it is then reaped).
+    exited: Mutex<Option<std::process::ExitStatus>>,
+}
+
+impl Started {
+    /// How the process failed, if it exited with an error: the server will not answer. One that
+    /// exited without an error may have left the server running (a launcher that `start`s
+    /// it on Windows).
+    fn failed(&self) -> Option<std::process::ExitStatus> {
+        let mut exited = self.exited.lock().unwrap_or_else(|e| e.into_inner());
+        if exited.is_none() {
+            let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+            *exited = child.try_wait().ok().flatten();
+        }
+        exited.filter(|status| !status.success())
+    }
 }
 
 impl Drop for Started {
     fn drop(&mut self) {
-        // `languagetool-server` is a script that starts Java: stop both.
-        tex_sys::process::kill_tree(&mut self.child);
+        // A failed launcher left nothing to stop, and its reaped process ID may already
+        // belong to another process.
+        if self.failed().is_none() {
+            // The program may be a script that starts Java: stop both.
+            let child = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
+            tex_sys::process::kill_tree(child);
+        }
     }
 }
 
@@ -95,33 +122,32 @@ impl Grammar {
         self.state = ServerState::Off;
     }
 
-    /// Hold the server another window started on `port`, if there is one, so that it keeps
-    /// running while this window uses it.
+    /// Hold the server another window started on `port`, if there is one that did not fail, so
+    /// that it keeps running while this window uses it.
     pub fn share(&mut self, port: u16) -> bool {
         let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
         started.retain(|s| s.strong_count() > 0);
         self.child = started
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|s| s.port == port);
+            .find(|s| s.port == port && s.failed().is_none());
         self.child.is_some()
     }
 
-    /// Start `languagetool-server` on `port`, if it is installed (or take the one another
+    /// Start LanguageTool's server on `port`, if it is installed (or take the one another
     /// window started there, still on its way).
     pub fn spawn(&mut self, port: u16) -> Result<(), String> {
         if self.share(port) {
             return Ok(());
         }
-        let program = tex_agent::find_program("languagetool-server").ok_or_else(|| {
-            "LanguageTool is not installed (no languagetool-server program)".to_string()
-        })?;
-        self.spawn_program(&program, port)
+        self.spawn_program(&installed()?, port)
     }
 
-    fn spawn_program(&mut self, program: &std::path::Path, port: u16) -> Result<(), String> {
-        let mut cmd = Command::new(program);
-        cmd.args(["--port", &port.to_string()])
+    fn spawn_program(&mut self, launch: &Launch, port: u16) -> Result<(), String> {
+        let command = launch.command();
+        let mut cmd = Command::new(&launch.program);
+        cmd.args(&launch.args)
+            .args(["--port", &port.to_string()])
             .env("PATH", tex_agent::search_path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -132,9 +158,14 @@ impl Grammar {
         tex_sys::process::own_group(&mut cmd);
         let child = cmd
             .spawn()
-            .map_err(|e| format!("Cannot start languagetool-server: {e}"))?;
-        log::info!("started languagetool-server on port {port}");
-        let started = Arc::new(Started { port, child });
+            .map_err(|e| format!("Cannot start {command}: {e}"))?;
+        log::info!("started `{command}` on port {port}");
+        let started = Arc::new(Started {
+            port,
+            command,
+            child: Mutex::new(child),
+            exited: Mutex::new(None),
+        });
         STARTED
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -146,6 +177,16 @@ impl Grammar {
     pub fn started_server(&self) -> bool {
         self.child.is_some()
     }
+
+    /// The server this window started or shares, to wait for.
+    pub fn started(&self) -> Option<Arc<Started>> {
+        self.child.clone()
+    }
+}
+
+/// How to start the LanguageTool installed on this machine: a program on the path.
+pub fn installed() -> Result<Launch, String> {
+    Launch::find(tex_agent::find_program)
 }
 
 impl Drop for Grammar {
@@ -154,16 +195,25 @@ impl Drop for Grammar {
     }
 }
 
-/// Wait until the server at `server` answers, up to [`START_TIMEOUT`].
-pub fn wait_for(server: &Server) -> Result<Vec<String>, String> {
+/// Wait until the server at `server` answers, up to [`START_TIMEOUT`], or until `started`,
+/// the process meant to serve it, fails.
+pub fn wait_for(server: &Server, started: Option<&Started>) -> Result<Vec<String>, String> {
     let deadline = std::time::Instant::now() + START_TIMEOUT;
     loop {
         match server.languages() {
             Ok(l) => return Ok(l),
-            Err(_) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_secs(1))
+            Err(e) => {
+                if let Some((started, status)) = started.and_then(|s| Some((s, s.failed()?))) {
+                    // It may have failed because a server just came up there: ask once more.
+                    return server.languages().map_err(|_| {
+                        format!("`{}` stopped before answering ({status})", started.command)
+                    });
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!("{e:#}"));
+                }
+                std::thread::sleep(Duration::from_millis(500))
             }
-            Err(e) => return Err(format!("{e:#}")),
         }
     }
 }
@@ -389,6 +439,99 @@ mod tests {
         assert_eq!(ranges, [0..2, 9..10]);
     }
 
+    /// The LanguageTool installed on this machine, however it is packaged, is started and
+    /// answers, as when the app starts it, and stops with the last window using it.
+    #[test]
+    fn the_installed_languagetool_starts() {
+        match installed() {
+            Ok(launch) => eprintln!("LanguageTool: {}", launch.command()),
+            Err(e) => return test_support::skip("LANGUAGETOOL", &e),
+        }
+        let url = test_support::http::closed_url();
+        let server = Server::new(&url);
+        let mut grammar = Grammar::default();
+        grammar.spawn(grammar::local_port(&url).unwrap()).unwrap();
+        let languages = wait_for(&server, grammar.started().as_deref()).unwrap();
+        assert!(
+            languages.iter().any(|l| l.starts_with("en")),
+            "{languages:?}"
+        );
+        grammar.stop();
+        assert!(
+            test_support::within(Duration::from_secs(10), || server.languages().is_err()),
+            "the server survived"
+        );
+    }
+
+    /// Starts `program` with no arguments.
+    #[cfg(unix)]
+    fn plain(program: &std::path::Path) -> Launch {
+        Launch {
+            program: program.into(),
+            args: Vec::new(),
+        }
+    }
+
+    /// A server that fails at once (Java missing, the port taken...) is reported then, not
+    /// after [`START_TIMEOUT`], with how it was started.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_fails_is_reported_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = dir.path().join("args");
+        test_support::executable(
+            dir.path(),
+            "languagetool",
+            &format!(
+                "#!/bin/sh\n# Like Arch Linux's: --http starts the server.\n\
+                 echo \"$@\" > '{}'\nexit 3\n",
+                args.display()
+            ),
+        );
+        let find = |name: &str| Some(dir.path().join(name)).filter(|p| p.exists());
+        let launch = Launch::find(find).unwrap();
+        let url = test_support::http::closed_url();
+        let port = grammar::local_port(&url).unwrap();
+        let mut grammar = Grammar::default();
+        grammar.spawn_program(&launch, port).unwrap();
+        let start = std::time::Instant::now();
+        let e = wait_for(&Server::new(&url), grammar.started().as_deref()).unwrap_err();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(
+            e.contains("languagetool --http` stopped before answering"),
+            "{e}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&args).unwrap(),
+            format!("--http --port {port}\n")
+        );
+        // Not shared, so that the next try starts it again.
+        assert!(!Grammar::default().share(port));
+    }
+
+    /// A launcher that returns without an error may have left the server running (`start` on
+    /// Windows): it is waited for, and shared.
+    #[cfg(unix)]
+    #[test]
+    fn a_launcher_that_returns_is_not_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = test_support::executable(dir.path(), "languagetool-server", "#!/bin/sh\n");
+        let port = grammar::local_port(&test_support::http::closed_url()).unwrap();
+        let mut grammar = Grammar::default();
+        grammar.spawn_program(&plain(&script), port).unwrap();
+        let started = grammar.started().unwrap();
+        assert!(test_support::within(Duration::from_secs(10), || {
+            started.failed();
+            started.exited.lock().unwrap().is_some()
+        }));
+        assert_eq!(started.failed(), None);
+        assert!(Grammar::default().share(port));
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_server_stops_with_the_last_window_using_it() {
@@ -412,7 +555,7 @@ mod tests {
         };
 
         let mut grammar = Grammar::default();
-        grammar.spawn_program(&script, 0).unwrap();
+        grammar.spawn_program(&plain(&script), 0).unwrap();
         assert!(grammar.started_server());
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let pid = loop {

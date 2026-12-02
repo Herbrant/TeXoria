@@ -38,13 +38,15 @@ impl Workspace {
                 Err(e) => {
                     let port = tex_spell::grammar::local_port(&url).filter(|_| start);
                     let spawned = this.update(cx, |this, _| match port {
-                        Some(port) => this.grammar.spawn(port),
+                        Some(port) => this.grammar.spawn(port).map(|()| this.grammar.started()),
                         None => Err(format!("{e:#}")),
                     });
                     match spawned {
-                        Ok(Ok(())) => {
-                            cx.background_spawn(async move { grammar::wait_for(&server) })
-                                .await
+                        Ok(Ok(started)) => {
+                            cx.background_spawn(async move {
+                                grammar::wait_for(&server, started.as_deref())
+                            })
+                            .await
                         }
                         Ok(Err(e)) => Err(e),
                         Err(_) => return,

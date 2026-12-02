@@ -45,8 +45,11 @@ TeXoria asks for a new token when the old one is rejected.
 The status bar's *Grammar* item says why. *Connecting* or *Starting LanguageTool* lasts a few
 seconds the first time. *Not available* means no server answers at the address in Settings:
 install LanguageTool (see [Grammar](writing.md#grammar)) or start it yourself, then click the
-item to try again. TeXoria starts only a `languagetool-server` program it finds; if yours is
-installed differently, start it before TeXoria.
+item to try again. TeXoria starts only a `languagetool-http-server`, `languagetool-server` or
+`languagetool` program it finds; if yours is installed differently, start it before TeXoria
+(on Arch Linux, `sudo systemctl enable --now languagetool` keeps it running). If the server
+stops as soon as it starts, the item shows the command and how it exited: run that command in
+a terminal, with `--port 8081`, to see why (Java missing, the port taken...).
 
 ## The preview stays blank
 
