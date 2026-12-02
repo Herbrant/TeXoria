@@ -3,6 +3,35 @@
 Notable changes to TeXoria, newest first. Each release's section is also its GitHub release notes
 (`scripts/release-notes.sh`), so every release must have one before it is tagged.
 
+## [0.10.0] - 2026-12-02
+
+### Added
+
+- **Reopen the last project**: started without a document (no file given to it, none opened from
+  the Finder), TeXoria opens the project you worked on last instead of the welcome screen, if it
+  still exists; on macOS, clicking the Dock icon with no window open does the same. Settings →
+  *Editor* → *Reopen last project* turns it off. ([4514eaa](https://github.com/Herbrant/TeXoria/commit/4514eaa))
+- **LanguageTool installed with Chocolatey** on Windows: the grammar check starts the
+  `languagetool-server.jar` that `choco install languagetool` puts in `C:\tools\languagetool`,
+  with Java 17 or later, and says so when Java is missing. ([a07c36f](https://github.com/Herbrant/TeXoria/commit/a07c36f))
+
+### Fixed
+
+- **LanguageTool on Arch Linux**: with Arch's `languagetool` package the grammar check said that
+  LanguageTool was not installed, since the package has no `languagetool-server` program.
+  TeXoria now starts the server with `languagetool --http` there (and with Nix's
+  `languagetool-http-server`), and a server that fails to start is reported at once, with its
+  command, instead of after a minute and a half. ([351b89d](https://github.com/Herbrant/TeXoria/commit/351b89d))
+- The PDF is built again when a pull or an Overleaf sync brings in changes, also to files that
+  are not open; it used to stay as it was. A pull now says whether changes came in instead of
+  always "Up to date". ([567d280](https://github.com/Herbrant/TeXoria/commit/567d280))
+
+### Build and documentation
+
+- The `cookie` dependency is updated to 0.18.3. ([47c7ae8](https://github.com/Herbrant/TeXoria/commit/47c7ae8))
+
+**Full changelog**: [v0.9.1...v0.10.0](https://github.com/Herbrant/TeXoria/compare/v0.9.1...v0.10.0)
+
 ## [0.9.1] - 2026-11-30
 
 ### Changed
