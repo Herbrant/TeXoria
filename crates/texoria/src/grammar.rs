@@ -146,6 +146,9 @@ impl Grammar {
     fn spawn_program(&mut self, launch: &Launch, port: u16) -> Result<(), String> {
         let command = launch.command();
         let mut cmd = Command::new(&launch.program);
+        if let Some(dir) = &launch.dir {
+            cmd.current_dir(dir);
+        }
         cmd.args(&launch.args)
             .args(["--port", &port.to_string()])
             .env("PATH", tex_agent::search_path())
@@ -184,9 +187,16 @@ impl Grammar {
     }
 }
 
-/// How to start the LanguageTool installed on this machine: a program on the path.
+/// How to start the LanguageTool installed on this machine: a program on the path, or, on
+/// Windows, Chocolatey's jar.
 pub fn installed() -> Result<Launch, String> {
-    Launch::find(tex_agent::find_program)
+    let var = |k: &str| std::env::var_os(k);
+    let jar_dirs = if cfg!(windows) {
+        launch::chocolatey_dirs(&var)
+    } else {
+        Vec::new()
+    };
+    Launch::find(tex_agent::find_program, &var, &jar_dirs)
 }
 
 impl Drop for Grammar {
@@ -469,7 +479,45 @@ mod tests {
         Launch {
             program: program.into(),
             args: Vec::new(),
+            dir: None,
         }
+    }
+
+    /// Chocolatey's LanguageTool: Java runs the server's jar in LanguageTool's folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_server_jar_runs_in_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let lt = dir.path().join("languagetool");
+        let jar = test_support::write(&lt, "languagetool-server.jar", "");
+        let out = dir.path().join("out");
+        let java = test_support::executable(
+            dir.path(),
+            "java",
+            &format!(
+                "#!/bin/sh\necho \"$(pwd -P) $@\" > '{}'\nexit 3\n",
+                out.display()
+            ),
+        );
+        let find = |name: &str| (name == "java").then(|| java.clone());
+        let launch = Launch::find(find, &|_| None, std::slice::from_ref(&lt)).unwrap();
+        let url = test_support::http::closed_url();
+        let port = grammar::local_port(&url).unwrap();
+        let mut grammar = Grammar::default();
+        grammar.spawn_program(&launch, port).unwrap();
+        let e = wait_for(&Server::new(&url), grammar.started().as_deref()).unwrap_err();
+        assert!(
+            e.contains(&format!("`{}` stopped", launch.command())),
+            "{e}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            format!(
+                "{} -cp {} org.languagetool.server.HTTPServer --port {port}\n",
+                std::fs::canonicalize(&lt).unwrap().display(),
+                jar.display()
+            )
+        );
     }
 
     /// A server that fails at once (Java missing, the port taken...) is reported then, not
@@ -489,7 +537,7 @@ mod tests {
             ),
         );
         let find = |name: &str| Some(dir.path().join(name)).filter(|p| p.exists());
-        let launch = Launch::find(find).unwrap();
+        let launch = Launch::find(find, &|_| None, &[]).unwrap();
         let url = test_support::http::closed_url();
         let port = grammar::local_port(&url).unwrap();
         let mut grammar = Grammar::default();

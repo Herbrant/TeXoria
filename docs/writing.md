@@ -192,6 +192,8 @@ computer, so your text stays there:
 
 - macOS: `brew install languagetool`;
 - Arch Linux: `sudo pacman -S languagetool`;
+- Windows: `choco install languagetool` or `scoop install languagetool-java` (from Scoop's
+  `extras` bucket), with Java 17 or later;
 - elsewhere: download the server from [languagetool.org](https://languagetool.org/download/)
   (it needs Java) and start it with
   `java -cp languagetool-server.jar org.languagetool.server.HTTPServer --port 8081`, or install
@@ -199,7 +201,8 @@ computer, so your text stays there:
 
 If the server is not running, TeXoria starts it itself (and stops it when it quits): it runs
 `languagetool-http-server` (Nix), `languagetool-server` (Homebrew, Scoop) or
-`languagetool --http` (Arch Linux), the first it finds. The first check takes a few seconds while it loads. The
+`languagetool --http` (Arch Linux), the first it finds, else, on Windows, Chocolatey's
+`languagetool-server.jar` with Java. The first check takes a few seconds while it loads. The
 status bar's *Grammar* item shows whether LanguageTool is ready; click it to try again after an error. Another server, like
 your organization's or LanguageTool Premium's, can be set in *LanguageTool server*: your text is
 then sent to it as you type.

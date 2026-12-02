@@ -46,10 +46,13 @@ The status bar's *Grammar* item says why. *Connecting* or *Starting LanguageTool
 seconds the first time. *Not available* means no server answers at the address in Settings:
 install LanguageTool (see [Grammar](writing.md#grammar)) or start it yourself, then click the
 item to try again. TeXoria starts only a `languagetool-http-server`, `languagetool-server` or
-`languagetool` program it finds; if yours is installed differently, start it before TeXoria
-(on Arch Linux, `sudo systemctl enable --now languagetool` keeps it running). If the server
-stops as soon as it starts, the item shows the command and how it exited: run that command in
-a terminal, with `--port 8081`, to see why (Java missing, the port taken...).
+`languagetool` program it finds, or on Windows the `languagetool-server.jar` that Chocolatey
+installs in its tools folder (`C:\tools\languagetool` unless `ChocolateyToolsLocation` says
+otherwise); if yours is installed differently, start it before TeXoria (on Arch Linux,
+`sudo systemctl enable --now languagetool` keeps it running). LanguageTool needs Java 17 or
+later: the item says so when TeXoria finds no `java` program on the `PATH` or in `JAVA_HOME`.
+If the server stops as soon as it starts, the item shows the command and how it exited: run
+that command in a terminal, with `--port 8081`, to see why (an older Java, the port taken...).
 
 ## The preview stays blank
 
