@@ -366,7 +366,7 @@ texoria ─┬─ tex-compile ── tex-log
   The repo `vendor/` dirs (PDFium and Tectonic) are only searched by a binary under the repo's
   `target/` (`dev_vendor_dir`): a release build must never look at build-machine paths.
   `fetch-*.sh` verify pinned SHA-256s (`scripts/sha256.sh`): update them when bumping versions
-  (`release.yml` pins nfpm the same way).
+  (`release.yml` pins nfpm and the AppImage's `AppRun` the same way).
 - **tex-update**: updates of copies no package manager looks after. `InstallKind::classify`
   (pure, over paths) tells them apart: a writable `TeXoria.app` (`.dmg`/install.sh), the NSIS
   per-user install (`uninstall.exe` next to the exe), `$APPIMAGE`, install.sh's Linux prefix
