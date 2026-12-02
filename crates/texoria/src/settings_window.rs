@@ -328,6 +328,13 @@ impl SettingsWindow {
                 )
                 .description("System follows the light or dark appearance of the OS."),
             ),
+            Group::new().title("Startup").item(
+                SettingItem::new("Reopen last project", switch!(&t, reopen_last_project))
+                    .description(
+                        "When TeXoria starts without a document to open, open the project you \
+                         worked on last instead of the welcome screen.",
+                    ),
+            ),
             Group::new()
                 .title("Text")
                 .item(

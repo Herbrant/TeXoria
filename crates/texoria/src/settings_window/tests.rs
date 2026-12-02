@@ -103,6 +103,7 @@ fn unusual(s: &mut Settings) {
     let d = Settings::default();
     s.theme = ThemeChoice::Dark;
     s.editor_font_size = 21.0;
+    s.reopen_last_project = !d.reopen_last_project;
     s.soft_wrap = !d.soft_wrap;
     s.vim_mode = !d.vim_mode;
     s.format_on_save = !d.format_on_save;
@@ -124,9 +125,10 @@ fn unusual(s: &mut Settings) {
 /// What `unusual` changes, as it is now.
 fn shown(s: &Settings) -> String {
     format!(
-        "{:?} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        "{:?} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
         s.theme,
         s.font_size(),
+        s.reopen_last_project,
         s.soft_wrap,
         s.vim_mode,
         s.format_on_save,
@@ -163,7 +165,7 @@ fn every_field_reads_and_writes_its_setting(cx: &mut TestAppContext) {
             SettingItem::Element { .. } => None,
         })
         .collect();
-    assert!(fields.len() >= 17, "{}", fields.len());
+    assert!(fields.len() >= 18, "{}", fields.len());
     let mut reset = Vec::new();
     for (group, title, field) in &fields {
         let resettable = cx.read(|cx| field.is_resettable(cx));
@@ -179,7 +181,7 @@ fn every_field_reads_and_writes_its_setting(cx: &mut TestAppContext) {
             "{group}/{title} kept its value"
         );
     }
-    assert_eq!(reset.len(), 17, "{reset:?}");
+    assert_eq!(reset.len(), 18, "{reset:?}");
     assert_eq!(shown(&open.settings(cx)), defaults, "{reset:?}");
     // Saved, the rest untouched.
     let saved = open.saved();

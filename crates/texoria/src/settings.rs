@@ -26,6 +26,9 @@ pub struct Settings {
     /// Stop a compile after this many seconds (0: never).
     pub compile_timeout_secs: u64,
     pub recent: Vec<PathBuf>,
+    /// Open the last project at startup, instead of the welcome screen, when no document is
+    /// given.
+    pub reopen_last_project: bool,
     /// The tabs left open in each recent project, most recent first.
     pub sessions: Vec<Session>,
     /// Repositories (their working tree) whose Git configuration may run.
@@ -180,6 +183,7 @@ impl Default for Settings {
             editor_font_size: Settings::DEFAULT_FONT_SIZE,
             compile_timeout_secs: 300,
             recent: Vec::new(),
+            reopen_last_project: true,
             sessions: Vec::new(),
             trusted_projects: Vec::new(),
             rc_allowed: Some(Vec::new()),
@@ -457,6 +461,13 @@ impl Settings {
         self.recent.truncate(10);
     }
 
+    /// The project to open when the app starts with no document: the last one, if it is
+    /// wanted and still exists (a project since moved shows the welcome screen, not an error).
+    pub fn last_project(&self) -> Option<PathBuf> {
+        let last = self.recent.first().filter(|_| self.reopen_last_project)?;
+        last.is_file().then(|| last.clone())
+    }
+
     pub const DEFAULT_LANGUAGETOOL: &str = "http://localhost:8081";
 
     pub fn session(&self, root: &Path) -> Option<&Session> {
@@ -499,6 +510,28 @@ mod tests {
         let back = Settings::load_from(file);
         assert!(back.vim_mode);
         assert!(back.load_error.is_none());
+    }
+
+    #[test]
+    fn reopens_the_last_project_if_it_still_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let (last, older) = (dir.path().join("last.tex"), dir.path().join("older.tex"));
+        std::fs::write(&last, "").unwrap();
+        std::fs::write(&older, "").unwrap();
+        let mut s = Settings::default();
+        assert!(s.reopen_last_project, "on by default");
+        assert_eq!(s.last_project(), None, "nothing opened yet");
+        s.push_recent(older.clone());
+        s.push_recent(last.clone());
+        assert_eq!(s.last_project(), Some(last.clone()));
+        s.reopen_last_project = false;
+        assert_eq!(s.last_project(), None);
+        s.reopen_last_project = true;
+        // Moved away: the welcome screen, not the one before it.
+        std::fs::remove_file(&last).unwrap();
+        assert_eq!(s.last_project(), None);
+        // Settings written before the switch existed reopen too.
+        assert!(Settings::parse("vim_mode = true\n").reopen_last_project);
     }
 
     #[test]

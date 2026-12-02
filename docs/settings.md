@@ -7,6 +7,7 @@ Open the Settings window with ⌘, (Ctrl+,). Every change applies right away.
 | Setting | Default | |
 |---|---|---|
 | Theme | System | *Paper* (light), *Ink* (dark), or follow the system appearance. ⌘⇧L switches between them. |
+| Reopen last project | On | Start on the project you worked on last instead of the welcome screen (a document given to TeXoria opens instead). |
 | Font size | 14.5 | Size of the editor's text, in pixels. ⌘= and ⌘- change it, ⌘0 restores it. |
 | Soft wrap | On | Wrap long lines. Very long files always open unwrapped; ⌥Z toggles the current tab. |
 | Vim mode | Off | Edit with Vim's keys (see [Vim mode](writing.md#vim-mode)). |

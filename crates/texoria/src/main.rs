@@ -295,7 +295,8 @@ fn main() {
     });
     app.run(move |cx| {
         init(cx);
-        windows::open_new(open_requests.try_recv().ok().or(path), cx);
+        let path = open_requests.try_recv().ok().or(path);
+        windows::open_new(path.or_else(|| Settings::load().last_project()), cx);
         cx.spawn(async move |cx| {
             while let Ok(path) = open_requests.recv().await {
                 cx.update(|cx| windows::open_document(path, cx));
@@ -306,7 +307,7 @@ fn main() {
 }
 
 /// The app was opened again (its Dock icon clicked) with no window on screen: show the
-/// minimized one, or open the last project in a new one.
+/// minimized one, or open the last project (or the welcome screen) in a new one.
 fn reopen(cx: &mut App) {
     // A project's window rather than a preview's.
     let main = windows::workspaces(cx)
@@ -317,6 +318,5 @@ fn reopen(cx: &mut App) {
         window.update(cx, |_, w, _| w.activate_window()).ok();
         return;
     }
-    let last = Settings::load().recent.into_iter().next();
-    windows::open_new(last.filter(|p| p.exists()), cx);
+    windows::open_new(Settings::load().last_project(), cx);
 }

@@ -12,7 +12,9 @@ TeXoria opens projects by a `.tex` file only: not by a folder, nor by a `.bib` o
 (see [Git](git.md) and [Overleaf](overleaf.md)).
 
 A project opens again with the tabs you left open, and on the one you were working in (unless
-you opened a specific file of it).
+you opened a specific file of it). Started without a document, TeXoria opens the project you
+worked on last; turn off *Reopen last project* in the [Settings](settings.md#editor) to start
+on the welcome screen instead.
 
 The installed app also opens `.tex` files from the Finder, Explorer or your file manager: it
 is listed under *Open With*, and you can make it their default app there. On macOS a file
