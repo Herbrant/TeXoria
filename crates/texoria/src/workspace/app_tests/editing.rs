@@ -962,9 +962,12 @@ fn trusting_a_repository_lets_git_run(cx: &mut TestAppContext) {
 #[gpui::test]
 fn settings_changes_reach_what_is_running(cx: &mut TestAppContext) {
     let app = Open::sample(cx, quiet());
+    let page_bar = |cx: &mut TestAppContext| app.read(cx, |ws, cx| ws.pdf.read(cx).has_page_bar());
+    assert!(!page_bar(cx), "off by default");
     app.update(cx, |ws, window, cx| {
         ws.update_settings(
             |s| {
+                s.preview_page_bar = true;
                 s.pull_rebase = true;
                 s.diff_split = true;
                 s.live_checks = false;
@@ -985,6 +988,7 @@ fn settings_changes_reach_what_is_running(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
+    assert!(page_bar(cx));
     assert!(app.read(cx, |ws, _| ws.issues.is_empty()));
     assert!(matches!(
         app.read(cx, |ws, _| ws.grammar.state.clone()),

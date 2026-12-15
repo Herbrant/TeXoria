@@ -81,6 +81,8 @@ pub struct Settings {
     pub last_update_check: Option<u64>,
     /// Where the PDF's own window was last, to open it there again.
     pub preview_window: Option<WindowPlacement>,
+    /// Show a bar beside the PDF to move quickly through its pages.
+    pub preview_page_bar: bool,
     /// Why the file could not be read in full, to tell the user once.
     #[serde(skip)]
     pub load_error: Option<String>,
@@ -208,6 +210,7 @@ impl Default for Settings {
             check_updates: true,
             last_update_check: None,
             preview_window: None,
+            preview_page_bar: false,
             load_error: None,
             file: None,
         }
@@ -737,5 +740,17 @@ mod tests {
         for c in ThemeChoice::ALL {
             assert_eq!(ThemeChoice::from_key(c.key()), Some(c));
         }
+    }
+
+    #[test]
+    fn the_page_bar_is_off_unless_turned_on() {
+        assert!(!Settings::default().preview_page_bar);
+        assert!(!Settings::parse("").preview_page_bar);
+        let s = Settings {
+            preview_page_bar: true,
+            ..Settings::default()
+        };
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(Settings::parse(&text).preview_page_bar);
     }
 }

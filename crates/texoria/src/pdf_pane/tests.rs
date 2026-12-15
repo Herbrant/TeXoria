@@ -458,6 +458,75 @@ fn scrolls_with_every_movement(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_page_bar_moves_through_the_pages(cx: &mut TestAppContext) {
+    let Some((window, pane)) = loaded(cx) else {
+        return;
+    };
+    let full = pane.read_with(cx, |p, _| p.viewport.width);
+    update(cx, window, &pane, |p, _, cx| p.set_page_bar(true, cx));
+    // Beside the pages, which get narrower.
+    wait(cx, window, &pane, "the page bar", |cx| {
+        pane.read_with(cx, |p, _| p.viewport.width == full - px(PAGE_BAR))
+    });
+    let (bounds, max) = pane.read_with(cx, |p, _| (p.scroll.bounds(), p.scroll.max_offset()));
+    assert!(max.y > px(100.), "{max:?}");
+    let x = bounds.right() + px(PAGE_BAR / 2.0);
+    let (top, bottom) = (
+        bounds.top() + px(PAGE_BAR_PAD),
+        bounds.bottom() - px(PAGE_BAR_PAD),
+    );
+    let left = Some(MouseButton::Left);
+    let none = Modifiers::none();
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.read(|cx| {
+            let p = pane.read(cx);
+            (p.scroll.offset().y, p.scrub.is_some())
+        })
+    };
+    let mut vcx = VisualTestContext::from_window(window, cx);
+
+    // A press at the end of the track goes to the last page, and grabs the thumb.
+    vcx.simulate_mouse_down(point(x, bottom - px(1.)), MouseButton::Left, none);
+    assert_eq!(state(&mut vcx), (-max.y, true));
+    assert_eq!(vcx.read(|cx| pane.read(cx).current_page()), 1);
+    vcx.run_until_parked();
+    let label = vcx.debug_bounds("pdf-scrub-label").expect("the page label");
+    assert!(label.right() <= bounds.right(), "{label:?} {bounds:?}");
+    // Dragged up, and off the bar over the pages: back to the first page.
+    vcx.simulate_mouse_move(point(bounds.left() + px(20.), top - px(50.)), left, none);
+    assert_eq!(state(&mut vcx), (px(0.), true));
+    vcx.simulate_mouse_up(point(bounds.left() + px(20.), top), MouseButton::Left, none);
+    assert_eq!(state(&mut vcx), (px(0.), false));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pdf-scrub-label").is_none());
+
+    // Grabbed where it is, the thumb does not jump; then it follows the pointer.
+    vcx.simulate_mouse_down(point(x, top + px(4.)), MouseButton::Left, none);
+    assert_eq!(state(&mut vcx), (px(0.), true));
+    vcx.simulate_mouse_move(point(x, top + px(24.)), left, none);
+    let (moved, _) = state(&mut vcx);
+    assert!(moved < px(0.) && moved > -max.y, "{moved:?}");
+    // Released outside the window: the next move without the button ends the drag.
+    vcx.simulate_mouse_move(point(x, bottom), None, none);
+    assert_eq!(state(&mut vcx), (moved, false));
+
+    // The wheel over the bar scrolls the pages.
+    vcx.simulate_event(ScrollWheelEvent {
+        position: point(x, top + px(100.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+        modifiers: none,
+        touch_phase: TouchPhase::Moved,
+    });
+    assert_eq!(state(&mut vcx), (moved - px(10. * SCROLL_SPEED), false));
+
+    // Turned off, the pages get their room back.
+    update(cx, window, &pane, |p, _, cx| p.set_page_bar(false, cx));
+    wait(cx, window, &pane, "the full width", |cx| {
+        pane.read_with(cx, |p, _| p.viewport.width == full)
+    });
+}
+
+#[gpui::test]
 fn pages_are_drawn_again_once_the_scale_settles(cx: &mut TestAppContext) {
     // No PDFium needed: this is the pane's own bookkeeping.
     let (_, pane) = pane(cx, Vec::new());

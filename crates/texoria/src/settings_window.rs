@@ -547,6 +547,10 @@ impl SettingsWindow {
                         .description("Pause after the last keystroke, in milliseconds.")
                         .disabled(!live),
                     ),
+                Group::new().title("PDF preview").item(
+                    SettingItem::new("Page bar", switch!(&t, preview_page_bar))
+                        .description("A bar beside the PDF to move quickly through its pages."),
+                ),
             ]),
         )
     }

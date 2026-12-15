@@ -27,6 +27,9 @@ use crate::assets::Glyph;
 use crate::tasks::Background as _;
 use crate::ui;
 
+mod scrubber;
+use scrubber::Track;
+
 const MARGIN: f32 = 28.0;
 const GAP: f32 = 18.0;
 const MIN_ZOOM: f32 = 0.25;
@@ -43,6 +46,9 @@ const KEEP_BYTES: usize = 64 << 20;
 const SCALE_SETTLE: Duration = Duration::from_millis(150);
 /// How far the pages move for a wheel or trackpad movement, relative to the movement.
 const SCROLL_SPEED: f32 = 1.5;
+/// The page bar's width (with its border), and the room above and below its track.
+const PAGE_BAR: f32 = 14.0;
+const PAGE_BAR_PAD: f32 = 4.0;
 
 actions!(
     pdf,
@@ -186,6 +192,12 @@ pub struct PdfPane {
     /// The "go to page" field of the toolbar, while it is open.
     page_input: Option<Entity<InputState>>,
     _page_input: Option<Subscription>,
+    /// Whether the page bar is shown beside the pages ([`PdfPane::set_page_bar`]).
+    page_bar: bool,
+    /// Whether the last frame had the page bar: the pages' room is known a frame later.
+    page_bar_drawn: bool,
+    /// While the page bar's thumb is dragged: where it was grabbed, in pixels from its start.
+    scrub: Option<f32>,
     _events: Task<()>,
     /// The renderer's events, which tests hand over themselves ([`PdfPane::pump`]): GPUI's
     /// test scheduler must not be woken by the renderer's thread.
@@ -252,6 +264,9 @@ impl PdfPane {
             query_seq: 0,
             page_input: None,
             _page_input: None,
+            page_bar: false,
+            page_bar_drawn: false,
+            scrub: None,
             _events: events,
             #[cfg(test)]
             rx,
@@ -646,7 +661,7 @@ impl PdfPane {
         Some(
             floating_bar(cx)
                 .top(px(10.))
-                .right(px(14.))
+                .right(px(14.) + self.page_bar_width())
                 .gap_1()
                 .p_1()
                 .child(
@@ -897,6 +912,188 @@ impl PdfPane {
         }
     }
 
+    // ── Page bar ─────────────────────────────────────────────────────────
+
+    /// Show or hide the page bar beside the pages, a scrollbar to move quickly through them.
+    pub fn set_page_bar(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.page_bar != on {
+            self.page_bar = on;
+            self.scrub = None;
+            cx.notify();
+        }
+    }
+
+    /// The room the page bar takes on the right.
+    fn page_bar_width(&self) -> Pixels {
+        if self.page_bar { px(PAGE_BAR) } else { px(0.) }
+    }
+
+    /// The page bar's track for pages taking `content`, and the window's y of its top.
+    fn page_track(&self, content: Size<Pixels>) -> (Track, Pixels) {
+        let viewport = f32::from(self.viewport.height);
+        let track = Track {
+            height: viewport - 2.0 * PAGE_BAR_PAD,
+            content: f32::from(content.height),
+            viewport,
+        };
+        (track, self.scroll.bounds().origin.y + px(PAGE_BAR_PAD))
+    }
+
+    /// A press on the page bar: grab the thumb, or bring it under the pointer.
+    fn on_page_bar_down(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // So that the keys go on zooming and paging the PDF.
+        window.focus(&self.focus, cx);
+        cx.stop_propagation();
+        let (_, content) = self.layout(self.zoom_factor());
+        let (track, origin) = self.page_track(content);
+        let Some((start, len)) = track.thumb(-f32::from(self.scroll.offset().y)) else {
+            return;
+        };
+        let y = f32::from(ev.position.y - origin);
+        let grab = if (start..=start + len).contains(&y) {
+            y - start
+        } else {
+            len / 2.0
+        };
+        self.scrub = Some(grab);
+        self.scrub_to(ev.position.y, cx);
+    }
+
+    /// Move the pages for the thumb dragged to the window's `y`.
+    fn scrub_to(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let Some(grab) = self.scrub else {
+            return;
+        };
+        let (_, content) = self.layout(self.zoom_factor());
+        let (track, origin) = self.page_track(content);
+        let top = track.top_for(f32::from(y - origin) - grab);
+        let offset = self.scroll.offset();
+        self.scroll.set_offset(point(offset.x, px(-top)));
+        // The page shown next to the thumb, too.
+        cx.notify();
+    }
+
+    fn end_scrub(&mut self, cx: &mut Context<Self>) {
+        if self.scrub.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The page bar: a track with the pages' ticks and a thumb for the viewport. Dragging the
+    /// thumb goes on wherever the pointer goes, so the pointer is followed in the whole window
+    /// (an element only hears the moves over it), and from the frame drawn before the press.
+    fn render_page_bar(
+        &self,
+        rects: &[Bounds<Pixels>],
+        content: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let (track, _) = self.page_track(content);
+        let thumb = track.thumb(-f32::from(self.scroll.offset().y));
+        let ticks = track.ticks(rects.iter().map(|r| f32::from(r.origin.y)));
+        let dragging = self.scrub.is_some();
+        let (thumb_color, thumb_hover, tick_color) = (
+            theme.scrollbar_thumb,
+            theme.scrollbar_thumb_hover,
+            theme.border,
+        );
+        let pane = cx.entity().downgrade();
+        div()
+            .id("pdf-page-bar")
+            .relative()
+            .flex_none()
+            .w(px(PAGE_BAR))
+            .h_full()
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(theme.muted)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_page_bar_down))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .children(ticks.into_iter().map(move |y| {
+                div()
+                    .absolute()
+                    .left(px(4.))
+                    .right(px(4.))
+                    .top(px(PAGE_BAR_PAD + y))
+                    .h(px(1.))
+                    .bg(tick_color)
+            }))
+            .children(thumb.map(|(start, len)| {
+                div()
+                    .absolute()
+                    .left(px(3.))
+                    .right(px(3.))
+                    .top(px(PAGE_BAR_PAD + start))
+                    .h(px(len))
+                    .rounded(px(3.))
+                    .bg(if dragging { thumb_hover } else { thumb_color })
+                    .hover(move |s| s.bg(thumb_hover))
+            }))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.on_mouse_event({
+                            let pane = pane.clone();
+                            move |ev: &MouseMoveEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Bubble {
+                                    return;
+                                }
+                                let _ = pane.update(cx, |p, cx| {
+                                    match (p.scrub, ev.pressed_button) {
+                                        (None, _) => {}
+                                        (Some(_), Some(MouseButton::Left)) => {
+                                            p.scrub_to(ev.position.y, cx)
+                                        }
+                                        // Released outside the window.
+                                        (Some(_), _) => p.end_scrub(cx),
+                                    }
+                                });
+                            }
+                        });
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                let _ = pane.update(cx, |p, cx| p.end_scrub(cx));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+
+    /// While the thumb is dragged, the page it shows, next to it.
+    fn render_scrub_label(
+        &self,
+        content: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.scrub?;
+        let (track, _) = self.page_track(content);
+        let (start, len) = track.thumb(-f32::from(self.scroll.offset().y))?;
+        const HEIGHT: f32 = 24.0;
+        Some(
+            floating_bar(cx)
+                .debug_selector(|| "pdf-scrub-label".into())
+                .right(px(PAGE_BAR + 6.))
+                .top(px(PAGE_BAR_PAD + start + len / 2.0 - HEIGHT / 2.0))
+                .h(px(HEIGHT))
+                .px_2()
+                .child(format!(
+                    "{} / {}",
+                    self.current_page() + 1,
+                    self.pages.len()
+                )),
+        )
+    }
+
     // ── Rendering ────────────────────────────────────────────────────────
 
     /// Ask the renderer for whatever visible pages lack a sharp bitmap at
@@ -1008,6 +1205,11 @@ impl PdfPane {
     }
 
     #[cfg(test)]
+    pub(crate) fn has_page_bar(&self) -> bool {
+        self.page_bar
+    }
+
+    #[cfg(test)]
     pub(crate) fn zoom(&self) -> f32 {
         self.zoom_factor()
     }
@@ -1031,6 +1233,7 @@ impl PdfPane {
         self.find = None;
         self.page_input = None;
         self._page_input = None;
+        self.scrub = None;
         self.viewport = Size::default();
         self.last_request.clear();
         cx.notify();
@@ -1100,7 +1303,7 @@ impl PdfPane {
         };
         floating_bar(cx)
             .bottom(px(14.))
-            .right(px(14.))
+            .right(px(14.) + self.page_bar_width())
             .gap_0p5()
             .p_0p5()
             .child(page)
@@ -1213,6 +1416,12 @@ impl Render for PdfPane {
                 .size_full()
                 .child(empty(msg))
                 .into_any_element();
+        }
+
+        if self.page_bar != self.page_bar_drawn {
+            // Shown or hidden: the pages' room changes once laid out.
+            self.page_bar_drawn = self.page_bar;
+            window.request_animation_frame();
         }
 
         self.scale_factor = window.scale_factor();
@@ -1417,11 +1626,15 @@ impl Render for PdfPane {
             .on_action(cx.listener(|this, _: &CopyText, _, cx| this.copy_text(cx)))
             .relative()
             .size_full()
+            .flex()
+            .flex_row()
             .bg(canvas_bg)
             .child(
                 div()
                     .id("pdf-scroll")
-                    .size_full()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
                     .overflow_scroll()
                     .track_scroll(&self.scroll)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -1445,6 +1658,10 @@ impl Render for PdfPane {
                             .children(pages),
                     ),
             )
+            .when(self.page_bar, |pane| {
+                pane.child(self.render_page_bar(&rects, content, cx))
+                    .children(self.render_scrub_label(content, cx))
+            })
             .child(self.render_toolbar(cx))
             .children(self.render_find(cx))
             .into_any_element()

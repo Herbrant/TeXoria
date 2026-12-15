@@ -37,6 +37,10 @@ The toolbar shows the page in the middle of the pane and how many there are: cli
 ⌘G, to type the page to go to. Once you have clicked the preview, ←/→ and Page Up/Page Down go to
 the previous or next page, Home and End to the first or last one.
 
+To move quickly through a long document, turn on **Page bar** in Settings → Build: a bar beside
+the PDF, with a mark where each page starts (when there is room for them). Drag its thumb, or click
+the bar to jump there; while you drag, the page you are on shows next to the thumb.
+
 ## Finding text
 
 Once you have clicked the preview, ⌘F (Ctrl+F) opens a find bar at the top of the pane (also

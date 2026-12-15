@@ -28,6 +28,7 @@ Open the Settings window with ⌘, (Ctrl+,). Every change applies right away.
 | Timeout | 300 s | Stop a run after this many seconds (0: never). |
 | Live preview | On | Save and build automatically after edits. |
 | Delay | 700 ms | Pause after the last keystroke before a live run. |
+| Page bar | Off | A bar beside the PDF to move quickly through its pages (see [Pages](preview.md#pages)). |
 
 ## Git
 

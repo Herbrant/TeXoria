@@ -81,6 +81,10 @@ impl Workspace {
             let split = self.settings.diff_split;
             d.update(cx, |d, cx| d.set_split(split, cx));
         }
+        if self.settings.preview_page_bar != old.preview_page_bar {
+            let on = self.settings.preview_page_bar;
+            self.pdf.update(cx, |p, cx| p.set_page_bar(on, cx));
+        }
         if self.settings.trusted_projects != old.trusted_projects {
             self.sync_git(cx);
         }

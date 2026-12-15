@@ -120,12 +120,13 @@ fn unusual(s: &mut Settings) {
     s.diff_split = !d.diff_split;
     s.git_timeout_secs = d.git_timeout_secs + 30;
     s.check_updates = !d.check_updates;
+    s.preview_page_bar = !d.preview_page_bar;
 }
 
 /// What `unusual` changes, as it is now.
 fn shown(s: &Settings) -> String {
     format!(
-        "{:?} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        "{:?} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
         s.theme,
         s.font_size(),
         s.reopen_last_project,
@@ -143,7 +144,8 @@ fn shown(s: &Settings) -> String {
         s.pull_rebase,
         s.diff_split,
         s.git_timeout_secs,
-        s.check_updates
+        s.check_updates,
+        s.preview_page_bar
     )
 }
 
@@ -165,7 +167,7 @@ fn every_field_reads_and_writes_its_setting(cx: &mut TestAppContext) {
             SettingItem::Element { .. } => None,
         })
         .collect();
-    assert!(fields.len() >= 18, "{}", fields.len());
+    assert!(fields.len() >= 19, "{}", fields.len());
     let mut reset = Vec::new();
     for (group, title, field) in &fields {
         let resettable = cx.read(|cx| field.is_resettable(cx));
@@ -181,7 +183,7 @@ fn every_field_reads_and_writes_its_setting(cx: &mut TestAppContext) {
             "{group}/{title} kept its value"
         );
     }
-    assert_eq!(reset.len(), 18, "{reset:?}");
+    assert_eq!(reset.len(), 19, "{reset:?}");
     assert_eq!(shown(&open.settings(cx)), defaults, "{reset:?}");
     // Saved, the rest untouched.
     let saved = open.saved();

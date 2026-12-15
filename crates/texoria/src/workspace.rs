@@ -451,8 +451,11 @@ impl Workspace {
         if let Some(p) = path {
             this.open_path(p, window, cx);
         }
-        let dark = this.was_dark;
-        this.pdf.update(cx, |pdf, cx| pdf.set_dark(dark, cx));
+        let (dark, page_bar) = (this.was_dark, this.settings.preview_page_bar);
+        this.pdf.update(cx, |pdf, cx| {
+            pdf.set_dark(dark, cx);
+            pdf.set_page_bar(page_bar, cx);
+        });
         this
     }
 
