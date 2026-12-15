@@ -39,7 +39,16 @@ echo "Downloading $url"
 curl -fsSL --retry 3 --retry-all-errors "$url" -o "$tmp/$asset"
 verify_sha256 "$tmp/$asset" "$sha"
 mkdir -p "$DEST"
-if [ "$ext" = zip ]; then unzip -q -o "$tmp/$asset" -d "$DEST"; else tar -xzf "$tmp/$asset" -C "$DEST"; fi
+if [ "$ext" != zip ]; then
+  tar -xzf "$tmp/$asset" -C "$DEST"
+elif command -v unzip >/dev/null; then
+  unzip -q -o "$tmp/$asset" -d "$DEST"
+else
+  # Git for Windows no longer ships unzip, and its GNU tar cannot read a zip: Windows' own
+  # tar (bsdtar, since Windows 10 1803) can.
+  "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$tmp/$asset")" \
+    -C "$(cygpath -w "$DEST")"
+fi
 "$DEST/tectonic" --version
 
 # The MIT license must ship with the binary in release packages.
