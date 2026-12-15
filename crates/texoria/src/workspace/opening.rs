@@ -232,6 +232,7 @@ impl Workspace {
         });
         let checks = BufferChecks::new(&editor, cx);
         let block = crate::vim::Block::new(&editor, cx);
+        let brackets = crate::brackets::BracketMatch::new(&editor, cx);
         let grammar = BufferGrammar::new(&editor, cx);
         let mut navigation = LatexNavigation::new(self.project.clone());
         navigation.notes.push(checks.hover_note(&editor));
@@ -277,6 +278,7 @@ impl Workspace {
             grammar,
             checks,
             block,
+            brackets,
             _subscription: subscription,
         });
         self.active = self.buffers.len() - 1;

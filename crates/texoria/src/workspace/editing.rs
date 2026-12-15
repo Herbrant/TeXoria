@@ -88,6 +88,15 @@ impl Workspace {
         }
     }
 
+    /// Frame the bracket at the active editor's cursor and the one matching it.
+    pub(super) fn update_brackets(&mut self, cx: &mut Context<Self>) {
+        let color = cx.theme().muted_foreground;
+        let enabled = !self.diff_active;
+        if let Some(b) = self.buffers.get_mut(self.active) {
+            b.brackets.update(&b.editor, enabled, color, cx);
+        }
+    }
+
     pub(super) fn set_vim_mode(&mut self, on: bool, cx: &mut Context<Self>) {
         self.vim = on.then(tex_vim::Vim::new);
         for b in &mut self.buffers {

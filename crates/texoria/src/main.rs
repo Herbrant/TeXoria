@@ -4,6 +4,7 @@ mod agent_panel;
 mod agent_tools;
 mod assets;
 mod atomic;
+mod brackets;
 mod checks;
 mod cli;
 mod dialogs;

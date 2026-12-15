@@ -1027,3 +1027,31 @@ fn settings_changes_reach_what_is_running(cx: &mut TestAppContext) {
     assert!(app.read(cx, |ws, _| ws.settings.last_update_check.is_some()));
     app.draw(cx);
 }
+
+#[gpui::test]
+fn the_bracket_at_the_cursor_and_its_match_are_framed(cx: &mut TestAppContext) {
+    let app = Open::sample(cx, quiet());
+    let main = app.path("main.tex");
+    let shown = |cx: &mut TestAppContext| {
+        app.draw(cx);
+        app.read(cx, |ws, _| ws.buffers[ws.active].brackets.shown.clone())
+    };
+    // `\documentclass[11pt]{article}`: the bracket after the cursor, else the one before.
+    app.select(cx, &main, 14..14);
+    assert_eq!(shown(cx), Some((14..15, 19..20)));
+    app.select(cx, &main, 29..29);
+    assert_eq!(shown(cx), Some((28..29, 20..21)));
+    app.select(cx, &main, 2..2);
+    assert_eq!(shown(cx), None);
+    // Text selected: the selection is enough.
+    app.select(cx, &main, 14..16);
+    assert_eq!(shown(cx), None);
+    // An edit before the pair moves it.
+    app.type_at(cx, &main, 0, "ab");
+    app.select(cx, &main, 16..16);
+    assert_eq!(shown(cx), Some((16..17, 21..22)));
+    // Commented out: matched within the comment only.
+    app.type_at(cx, &main, 0, "% ");
+    app.select(cx, &main, 18..18);
+    assert_eq!(shown(cx), Some((18..19, 23..24)));
+}

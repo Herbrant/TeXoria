@@ -23,6 +23,7 @@ impl Workspace {
                 len != self.buffers[ix].saved.len() || *text != self.buffers[ix].saved,
             )
         };
+        self.buffers[ix].brackets.invalidate();
         let grew = len.saturating_sub(self.buffers[ix].last_len);
         self.buffers[ix].last_len = len;
         self.buffers[ix].dirty = dirty;

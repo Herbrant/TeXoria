@@ -99,6 +99,7 @@ struct Buffer {
     grammar: BufferGrammar,
     checks: BufferChecks,
     block: crate::vim::Block,
+    brackets: crate::brackets::BracketMatch,
     _subscription: Subscription,
 }
 

@@ -46,6 +46,14 @@ link to a package's documentation. Right-click a package in `\usepackage{…}` a
 least indented one, or uncomments them if they all are comments already. Also in *Edit* →
 *Toggle Comment*.
 
+## Brackets
+
+With the cursor next to a `{`, `[` or `(` (or a closing one), that bracket and the one matching
+it are framed. Only brackets of the same kind count, so a half-open interval like `[0,1)` leaves
+the braces around it alone; escaped ones (`\{`, `\}`) are not brackets, and comments are
+skipped, except that a bracket in a comment is matched within that comment. Nothing is framed
+when text is selected, or when the match is more than 256 KB away.
+
 ## Formatting
 
 *Edit* → *Format Document* (⇧⌥F, Shift+Alt+F) indents the file with

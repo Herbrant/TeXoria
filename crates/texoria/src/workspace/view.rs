@@ -8,6 +8,7 @@ impl Render for Workspace {
         if self.vim.is_some() {
             self.update_block(cx);
         }
+        self.update_brackets(cx);
         let theme = cx.theme().clone();
 
         let body = if self.buffers.is_empty() {

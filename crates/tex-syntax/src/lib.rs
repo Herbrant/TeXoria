@@ -2,6 +2,8 @@
 //! index (outline, labels, citations, includes, user macros) extracted from
 //! a parse tree.
 
+pub mod brackets;
+
 use std::ops::Range;
 
 use tree_sitter::{Language, Node, Parser, Tree};
