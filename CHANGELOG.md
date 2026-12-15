@@ -3,6 +3,33 @@
 Notable changes to TeXoria, newest first. Each release's section is also its GitHub release notes
 (`scripts/release-notes.sh`), so every release must have one before it is tagged.
 
+## [0.11.0] - 2026-12-15
+
+### Added
+
+- **Matching brackets**: with the cursor next to a `{`, `[` or `(` (or a closing one), that
+  bracket and the one matching it are framed. Only brackets of the same kind count, so a
+  half-open interval like `[0,1)` leaves the braces around it alone; escaped braces (`\{`, `\}`)
+  are not brackets, and comments are skipped. ([87ef106](https://github.com/Herbrant/TeXoria/commit/87ef106))
+- **Page bar**: an optional bar beside the PDF preview to move quickly through a long document,
+  with a mark where each page starts. Drag its thumb or click the bar to jump there; while you
+  drag, the page you are on shows next to the thumb. Turn it on in Settings → *Build* →
+  *Page bar*. ([66703bb](https://github.com/Herbrant/TeXoria/commit/66703bb))
+
+### Fixed
+
+- Scrolling the PDF preview with a trackpad no longer stutters: a trackpad's slightly sideways
+  movements were lost while the pages fit the width, so the scrolling jerked and covered less
+  ground. ([a436a82](https://github.com/Herbrant/TeXoria/commit/a436a82))
+
+### Build and documentation
+
+- Fetching Tectonic works again on Windows, whose Git no longer ships `unzip`: the script falls
+  back to Windows' own `tar`. ([fd678ac](https://github.com/Herbrant/TeXoria/commit/fd678ac))
+- The fuzz targets' `cookie` dependency is updated to 0.18.3. ([ff4ec22](https://github.com/Herbrant/TeXoria/commit/ff4ec22))
+
+**Full changelog**: [v0.10.0...v0.11.0](https://github.com/Herbrant/TeXoria/compare/v0.10.0...v0.11.0)
+
 ## [0.10.0] - 2026-12-02
 
 ### Added
