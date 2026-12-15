@@ -41,6 +41,8 @@ const KEEP_BYTES: usize = 64 << 20;
 /// How long the scale must stay put (a live resize changes it on every frame)
 /// before the pages are rasterized at it.
 const SCALE_SETTLE: Duration = Duration::from_millis(150);
+/// How far the pages move for a wheel or trackpad movement, relative to the movement.
+const SCROLL_SPEED: f32 = 1.5;
 
 actions!(
     pdf,
@@ -828,6 +830,37 @@ impl PdfPane {
         }
     }
 
+    /// The wheel or the trackpad: zoom with ⌘ (or ctrl), else scroll. GPUI's own scrolling
+    /// moves along an event's larger component only: a trackpad's events are never quite
+    /// vertical, and one leaning sideways was lost (pages that fit the width cannot move
+    /// sideways), which made the scrolling stutter. Here both components move the pages.
+    fn on_scroll_wheel(
+        &mut self,
+        ev: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if ev.modifiers.secondary() || ev.modifiers.control {
+            let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
+            let factor = (1.0 + dy / 400.0).clamp(0.8, 1.25);
+            let origin = self.scroll.bounds().origin;
+            let z = self.zoom_factor() * factor;
+            self.set_zoom(Zoom::Fixed(z), Some(ev.position - origin), cx);
+            return;
+        }
+        let delta = ev.delta.pixel_delta(window.line_height()) * SCROLL_SPEED;
+        let (offset, max) = (self.scroll.offset(), self.scroll.max_offset());
+        let moved = point(
+            (offset.x + delta.x).clamp(-max.x, px(0.)),
+            (offset.y + delta.y).clamp(-max.y, px(0.)),
+        );
+        if moved != offset {
+            self.scroll.set_offset(moved);
+            cx.notify();
+        }
+    }
+
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Before an inverse search, which moves the focus to the editor.
         window.focus(&self.focus, cx);
@@ -1394,17 +1427,6 @@ impl Render for PdfPane {
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
                     .on_mouse_move(cx.listener(Self::on_mouse_move))
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
-                        if !(ev.modifiers.secondary() || ev.modifiers.control) {
-                            return;
-                        }
-                        let dy = f32::from(ev.delta.pixel_delta(px(16.)).y);
-                        let factor = (1.0 + dy / 400.0).clamp(0.8, 1.25);
-                        let origin = this.scroll.bounds().origin;
-                        let z = this.zoom_factor() * factor;
-                        this.set_zoom(Zoom::Fixed(z), Some(ev.position - origin), cx);
-                        cx.stop_propagation();
-                    }))
                     .on_pinch(cx.listener(|this, ev: &PinchEvent, _, cx| {
                         let origin = this.scroll.bounds().origin;
                         let z = this.zoom_factor() * (1.0 + ev.delta);
@@ -1415,6 +1437,11 @@ impl Render for PdfPane {
                             .relative()
                             .w(content.width)
                             .h(content.height)
+                            // Under the pointer wherever it is in the pane, so that the wheel
+                            // reaches `on_scroll_wheel` rather than the scroll area's own
+                            // handling.
+                            .min_h(self.viewport.height)
+                            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
                             .children(pages),
                     ),
             )

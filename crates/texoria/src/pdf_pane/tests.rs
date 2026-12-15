@@ -429,6 +429,35 @@ fn moves_between_pages(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn scrolls_with_every_movement(cx: &mut TestAppContext) {
+    let Some((window, pane)) = loaded(cx) else {
+        return;
+    };
+    let (bounds, max) = pane.read_with(cx, |p, _| (p.scroll.bounds(), p.scroll.max_offset()));
+    assert_eq!(max.x, px(0.), "the pages fit the width");
+    assert!(max.y > px(100.), "{max:?}");
+    let mut vcx = VisualTestContext::from_window(window, cx);
+    let wheel = |x: f32, y: f32| ScrollWheelEvent {
+        position: bounds.center(),
+        delta: ScrollDelta::Pixels(point(px(x), px(y))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    };
+    let offset = |vcx: &mut VisualTestContext| vcx.read(|cx| pane.read(cx).scroll.offset());
+    // Down and more sideways: GPUI's scroll area would only have moved sideways, where the
+    // pages cannot go.
+    vcx.simulate_event(wheel(-8., -6.));
+    assert_eq!(offset(&mut vcx), point(px(0.), px(-6. * SCROLL_SPEED)));
+    vcx.simulate_event(wheel(3., -10.));
+    assert_eq!(offset(&mut vcx), point(px(0.), px(-16. * SCROLL_SPEED)));
+    // Neither before the first page nor after the last.
+    vcx.simulate_event(wheel(0., 1000.));
+    assert_eq!(offset(&mut vcx), point(px(0.), px(0.)));
+    vcx.simulate_event(wheel(0., -100_000.));
+    assert_eq!(offset(&mut vcx), point(px(0.), -max.y));
+}
+
+#[gpui::test]
 fn pages_are_drawn_again_once_the_scale_settles(cx: &mut TestAppContext) {
     // No PDFium needed: this is the pane's own bookkeeping.
     let (_, pane) = pane(cx, Vec::new());

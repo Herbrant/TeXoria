@@ -271,7 +271,10 @@ texoria ─┬─ tex-compile ── tex-log
     search goes through the `synctex` crate, whose coordinates are PDF points with a top-left
     origin, y downwards.
     The pane takes the focus on click: in its key context (`PdfPane`) ⌘= / ⌘- / ⌘0 zoom the PDF,
-    elsewhere they resize the editor's text (`Settings::editor_font_size`). Links, page text
+    elsewhere they resize the editor's text (`Settings::editor_font_size`). The wheel and
+    the trackpad are handled by `PdfPane::on_scroll_wheel` (on the pages' element, so before
+    the scroll area): GPUI's own scrolling moves along an event's larger component only, which
+    lost a trackpad's slightly sideways events and made scrolling stutter. Links, page text
     (selection) and search hits are `pdf_view::Query`s answered on the worker, per document
     generation. `preview_window.rs` is the PDF's own window (`TogglePreviewWindow`): the same
     `PdfPane` entity moves there (`PdfPane::leave_window` hands back the bitmaps for the old

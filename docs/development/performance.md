@@ -78,3 +78,18 @@ index and the word count share the tree); the spelling parses the text again on 
 `synctex-perf` on a real 95 KB `.synctex.gz`: 2.4 ms, 635 KB kept (about 6.5 times the
 compressed size). `speller-perf`: the English dictionary loads in 9 ms and keeps 2.1 MB, the
 Italian one 11 ms and 4.5 MB.
+
+## Scrolling the preview
+
+Measured by posting trackpad-like scroll events (`CGEventCreateScrollWheelEvent2`, pixel units,
+continuous, 120 per second) over the PDF pane while logging the time of each `PdfPane::render`.
+On a 60 Hz display the frames came every 16.7 ms, debug or release, 3,000 or 10,000 lines in the
+editor, new pages coming into view included: the window is drawn again on every frame of a
+scroll (the workspace with it), and that fits in a frame with room to spare.
+
+What made the scrolling stutter was the events themselves. A trackpad's are never quite
+vertical, and GPUI's scroll area moves along an event's larger component only: with 3 px down
+and up to 4 px sideways per event, 12% of the frames did not move and 10% of the distance was
+lost. `PdfPane::on_scroll_wheel` now takes the wheel before the scroll area does and moves the
+pages by both components (sideways is clamped away while the pages fit the width): no frame
+stands still, and the pages move by `SCROLL_SPEED` times the movement.
